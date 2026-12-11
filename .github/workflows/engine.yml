@@ -1,0 +1,85 @@
+# Compila o motor do MuseScore para iOS (aparelho e simulador) e guarda o resultado como artefato.
+name: engine
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "engine/**"
+      - ".github/workflows/engine.yml"
+
+env:
+  QT_VERSION: "6.10.2"
+
+jobs:
+  engine:
+    strategy:
+      fail-fast: false
+      matrix:
+        sdk: [iphoneos, iphonesimulator]
+    runs-on: macos-15-intel
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Ambiente
+        run: |
+          xcodebuild -version
+          sysctl -n hw.ncpu hw.memsize
+          df -h / | tail -1
+          brew install ninja ccache || true
+          python3 -m pip install --quiet --break-system-packages aqtinstall || python3 -m pip install --quiet aqtinstall
+
+      - name: Cache do Qt
+        id: qtcache
+        uses: actions/cache@v4
+        with:
+          path: ~/Qt
+          key: qt-${{ env.QT_VERSION }}-macos-ios-v1
+
+      - name: Instalar Qt
+        if: steps.qtcache.outputs.cache-hit != 'true'
+        run: |
+          python3 -m aqt install-qt mac desktop "$QT_VERSION" clang_64 -O "$HOME/Qt"
+          python3 -m aqt install-qt mac ios "$QT_VERSION" ios -O "$HOME/Qt"
+
+      - name: Caminhos do Qt
+        run: |
+          ls "$HOME/Qt/$QT_VERSION"
+          echo "QT_HOST_DIR=$HOME/Qt/$QT_VERSION/macos" >> "$GITHUB_ENV"
+          echo "QT_IOS_DIR=$HOME/Qt/$QT_VERSION/ios" >> "$GITHUB_ENV"
+          ls "$HOME/Qt/$QT_VERSION/ios/lib" | head -60
+
+      - name: Cache de compilação (ccache)
+        uses: actions/cache@v4
+        with:
+          path: ~/Library/Caches/ccache
+          key: ccache-${{ matrix.sdk }}-${{ hashFiles('engine/**') }}
+          restore-keys: ccache-${{ matrix.sdk }}-
+
+      - name: Compilar motor
+        env:
+          CCACHE_DIR: /Users/runner/Library/Caches/ccache
+          CCACHE_MAXSIZE: 3G
+        run: |
+          chmod +x engine/build-engine.sh
+          time engine/build-engine.sh "${{ matrix.sdk }}" 2>&1 | tee build-engine.log
+          ccache -s || true
+
+      - name: Empacotar
+        if: always()
+        run: |
+          mkdir -p out
+          B="build/engine-${{ matrix.sdk }}"
+          if [ -d "$B" ]; then
+            (cd "$B" && find . \( -name '*.a' -o -name 'MuseScoreRenderCore.framework' \) -print | tar -cf - -T - ) | tar -xf - -C out || true
+          fi
+          cp build-engine.log out/ || true
+          du -sh out
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: engine-${{ matrix.sdk }}
+          path: out/
+          retention-days: 30

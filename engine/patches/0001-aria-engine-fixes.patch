@@ -1,0 +1,1220 @@
+diff -ruN '--exclude=.git' ms477/src/engraving/CMakeLists.txt aria/src/engraving/CMakeLists.txt
+--- a/src/engraving/CMakeLists.txt	2026-12-11 14:19:11.502322999 +0000
++++ b/src/engraving/CMakeLists.txt	2026-12-11 14:19:38.550064979 +0000
+@@ -332,7 +332,11 @@
+ if (ENGRAVING_NO_INTERNAL)
+     target_compile_definitions(engraving PUBLIC ENGRAVING_NO_INTERNAL ENGRAVING_NO_INTERACTIVE ENGRAVING_NO_API)
+ else()
+-    include(${CMAKE_CURRENT_LIST_DIR}/api/v1/api_v1.cmake)
++    if (ENGRAVING_NO_API)
++        target_compile_definitions(engraving PUBLIC ENGRAVING_NO_API)
++    else()
++        include(${CMAKE_CURRENT_LIST_DIR}/api/v1/api_v1.cmake)
++    endif()
+     target_sources(engraving PRIVATE
+         internal/engravingconfiguration.cpp
+         internal/engravingconfiguration.h
+@@ -410,7 +414,7 @@
+ 
+ target_include_directories(engraving PRIVATE
+     infrastructure
+-    ${PROJECT_SOURCE_DIR}/thirdparty/dtl
++    ${MUSE_FRAMEWORK_PATH}/thirdparty/dtl
+ )
+ 
+ target_link_libraries(engraving PRIVATE muse::draw)
+diff -ruN '--exclude=.git' ms477/src/engraving/dom/engravingitem.cpp aria/src/engraving/dom/engravingitem.cpp
+--- a/src/engraving/dom/engravingitem.cpp	2026-12-11 14:19:11.519191408 +0000
++++ b/src/engraving/dom/engravingitem.cpp	2026-12-11 14:19:38.568164924 +0000
+@@ -676,6 +676,13 @@
+         marked = toNote(this)->mark();
+     }
+ 
++    auto maybeOverrideColor = [&](Color c) -> Color {
++        if (opt.overrideItemColor) {
++            return opt.overrideItemColor(this, c);
++        }
++        return c;
++    };
++
+     if (selected() || marked) {
+         voice_idx_t voiceForColorChoice = track() == muse::nidx ? 0 : voice();
+         if (hasVoiceAssignmentProperties()) {
+@@ -684,7 +691,8 @@
+                 voiceForColorChoice = VOICES;
+             }
+         }
+-        return configuration()->selectionColor(voiceForColorChoice, isVisible, isUnlinkedFromMaster());
++        return maybeOverrideColor(
++            configuration()->selectionColor(voiceForColorChoice, isVisible, isUnlinkedFromMaster()));
+     }
+ 
+     if (!isVisible) {
+@@ -693,12 +701,12 @@
+ 
+     if (opt.invertColors) {
+         if (normalColor == configuration()->defaultColor()) {
+-            return configuration()->scoreInversionColor();
++            return maybeOverrideColor(configuration()->scoreInversionColor());
+         }
+-        return normalColor.inverted();
++        return maybeOverrideColor(normalColor.inverted());
+     }
+ 
+-    return normalColor;
++    return maybeOverrideColor(normalColor);
+ }
+ 
+ PointF EngravingItem::systemPos() const
+diff -ruN '--exclude=.git' ms477/src/engraving/dom/excerpt.cpp aria/src/engraving/dom/excerpt.cpp
+--- a/src/engraving/dom/excerpt.cpp	2026-12-11 14:19:11.520191425 +0000
++++ b/src/engraving/dom/excerpt.cpp	2026-12-11 14:19:38.568164924 +0000
+@@ -120,10 +120,13 @@
+ {
+     m_excerptScore = s;
+ 
+-    if (s) {
+-        s->setExcerpt(this);
+-        writeNameToMetaTags();
++    if (!s) {
++        setInited(false);
++        return;
+     }
++
++    s->setExcerpt(this);
++    writeNameToMetaTags();
+ }
+ 
+ const String& Excerpt::name() const
+@@ -632,6 +635,15 @@
+     excerpt->setInited(true);
+ }
+ 
++void MasterScore::markExcerptInited(Excerpt* excerpt)
++{
++    if (!excerpt || !excerpt->excerptScore()) {
++        return;
++    }
++
++    excerpt->setInited(true);
++}
++
+ static bool scoreContainsSpanner(const Score* score, Spanner* spanner)
+ {
+     const std::multimap<int, Spanner*>& spanners = score->spanner();
+diff -ruN '--exclude=.git' ms477/src/engraving/dom/masterscore.cpp aria/src/engraving/dom/masterscore.cpp
+--- a/src/engraving/dom/masterscore.cpp	2026-12-11 14:19:11.525191509 +0000
++++ b/src/engraving/dom/masterscore.cpp	2026-12-11 14:19:38.574164997 +0000
+@@ -225,6 +225,9 @@
+ {
+     if (!ex->inited()) {
+         initParts(ex);
++        if (!ex->isEmpty()) {
++            ex->setInited(true);
++        }
+     }
+ 
+     excerpts().insert(excerpts().begin() + (index == muse::nidx ? excerpts().size() : index), ex);
+@@ -260,6 +263,9 @@
+ 
+     muse::ByteArray scoreData = buffer.data();
+     MasterScore* score = new MasterScore(iocContext(), style(), m_project);
++    // The clone is laid out below, and header and footer macros ($f, $F, $m, $M, $D) read
++    // its file info.
++    score->setFileInfoProvider(m_fileInfoProvider);
+ 
+     XmlReader r(scoreData);
+     MscLoader().readMasterScore(score, r, true);
+diff -ruN '--exclude=.git' ms477/src/engraving/dom/masterscore.h aria/src/engraving/dom/masterscore.h
+--- a/src/engraving/dom/masterscore.h	2026-12-11 14:19:11.525191509 +0000
++++ b/src/engraving/dom/masterscore.h	2026-12-11 14:19:38.574164997 +0000
+@@ -169,6 +169,7 @@
+     void initAndAddExcerpt(Excerpt*, bool);
+     void initExcerpt(Excerpt*);
+     void initEmptyExcerpt(Excerpt*);
++    void markExcerptInited(Excerpt*);
+ 
+     void setPlaybackScore(Score*);
+     Score* playbackScore() { return m_playbackScore; }
+diff -ruN '--exclude=.git' ms477/src/engraving/dom/measure.cpp aria/src/engraving/dom/measure.cpp
+--- a/src/engraving/dom/measure.cpp	2026-12-11 14:19:11.526191526 +0000
++++ b/src/engraving/dom/measure.cpp	2026-12-11 14:19:38.575165010 +0000
+@@ -582,8 +582,8 @@
+         // Show either if
+         //   1) This is the first measure of the system OR
+         //   2) The previous measure in the system is the first, and is irregular.
+-        return isFirstInSystem()
+-               || (prevMeasure && prevMeasure->irregular() && prevMeasure->isFirstInSystem());
++        return (system() && isFirstInSystem())
++               || (prevMeasure && prevMeasure->system() && prevMeasure->irregular() && prevMeasure->isFirstInSystem());
+     } else {
+         // In the case of an interval, we should show the measure number either if:
+         //   1) We should show them every measure
+@@ -3325,6 +3325,9 @@
+ double Measure::firstNoteRestSegmentX(bool leading) const
+ {
+     const System* sys = system();
++    if (!sys) {
++        return 0.0;
++    }
+     double margin = style().styleMM(Sid::headerToLineStartDistance);
+     for (const Segment* seg = first(); seg; seg = seg->next()) {
+         if (seg->isChordRestType()) {
+@@ -3355,7 +3358,7 @@
+                     margin = style().styleMM(Sid::lineEndToBarlineDistance);
+                 }
+                 return std::min(seg->measure()->pos().x() + seg->pos().x() + width + margin, noteRestPos);
+-            } else if (!isFirstInSystem() && !isFirstInSection() && prevMeasure()) {
++            } else if (system() && !isFirstInSystem() && !isFirstInSection() && prevMeasure()) {
+                 const BarLine* endBl = prevMeasure()->endBarLine();
+                 const Segment* endBlSeg = endBl ? endBl->segment() : nullptr;
+ 
+diff -ruN '--exclude=.git' ms477/src/engraving/dom/noteentry.cpp aria/src/engraving/dom/noteentry.cpp
+--- a/src/engraving/dom/noteentry.cpp	2026-12-11 14:19:11.528191559 +0000
++++ b/src/engraving/dom/noteentry.cpp	2026-12-11 14:19:38.577165034 +0000
+@@ -233,7 +233,15 @@
+             is.segment(), track, nval, duration, stemDirection, /* forceAccidental */ false, is.articulationIds(), /* rhythmic */ false,
+             externalInputState);
+         if (seg) {
+-            note = toChord(seg->element(track))->upNote();
++            EngravingItem* inserted = seg->element(track);
++            // setNoteRest may return its original segment when no note can be
++            // inserted, or insert a rest for NoteVal's -1 sentinel. Neither is
++            // a Chord, and must not be read as one by upNote().
++            if (!inserted || !inserted->isChord() || toChord(inserted)->notes().empty()) {
++                LOGW() << "Note entry did not produce a nonempty chord";
++                return nullptr;
++            }
++            note = toChord(inserted)->upNote();
+         }
+     }
+ 
+diff -ruN '--exclude=.git' ms477/src/engraving/dom/range.cpp aria/src/engraving/dom/range.cpp
+--- a/src/engraving/dom/range.cpp	2026-12-11 14:19:11.530191592 +0000
++++ b/src/engraving/dom/range.cpp	2026-12-11 14:19:38.579165058 +0000
+@@ -537,7 +537,11 @@
+                 if (measure->nextMeasure()) {
+                     measure = measure->nextMeasure();
+                     rest    = measure->ticks();
+-                    if (e != tuplet->elements().back()) {
++                    // Aria: also when e is the tuplet's last element. Whatever of e is left goes
++                    // into this bar, so it needs this bar's tuplet; upstream skipped that case and
++                    // left the rest of the last note in the previous bar's tuplet, which the next
++                    // ScoreRange::read then copied without end (see compat/ENGINE.md).
++                    {
+                         // create second part of split tuplet
+                         dt = dt->clone();
+                         dt->setGenerated(true);
+@@ -858,6 +862,11 @@
+                 continue;
+             }
+             m_startTies.push_back(tie->clone());
++            // Aria: unlink the tie before removing it. Only this score's tie is removed here (and
++            // replaced by an unlinked clone in write()), so a linked tie in a part kept it in its
++            // link list; removing that part tie later removed this tie a second time, and closing
++            // the score freed it twice (see compat/ENGINE.md).
++            tie->undoUnlink();
+             score->doUndoRemoveElement(tie);
+         }
+     }
+diff -ruN '--exclude=.git' ms477/src/engraving/dom/score.cpp aria/src/engraving/dom/score.cpp
+--- a/src/engraving/dom/score.cpp	2026-12-11 14:19:11.532191626 +0000
++++ b/src/engraving/dom/score.cpp	2026-12-11 14:19:38.581165083 +0000
+@@ -4725,8 +4725,10 @@
+         auto currentSegment = cr->segment();
+         // Only go to previous system's beginning if user is already at the absolute beginning of current system
+         // and not in first measure of entire score
++        const Measure* currentMMRest = currentMeasure->mmRest();
+         if ((destinationMeasure != firstMeasure() && destinationMeasure != firstMeasureMM())
+-            && (currentSegment == firstSegment || (currentMeasure->mmRest() && currentMeasure->mmRest()->isFirstInSystem()))) {
++            && (currentSegment == firstSegment
++                || (currentMMRest && currentMMRest->system() && currentMMRest->isFirstInSystem()))) {
+             if (!(destinationMeasure = destinationMeasure->prevMeasureMM())) {
+                 return cr;
+             }
+@@ -5497,7 +5499,9 @@
+                     }
+                 }
+                 // move articulations
+-                for (Articulation* artic : chord->articulations()) {
++                // Aria: over a copy; moving one removes it from chord->articulations() (see compat/ENGINE.md)
++                const std::vector<Articulation*> articulations = chord->articulations();
++                for (Articulation* artic : articulations) {
+                     if (dstChord->hasArticulation(artic)) {
+                         continue;
+                     }
+diff -ruN '--exclude=.git' ms477/src/engraving/dom/spanner.cpp aria/src/engraving/dom/spanner.cpp
+--- a/src/engraving/dom/spanner.cpp	2026-12-11 14:19:11.535191676 +0000
++++ b/src/engraving/dom/spanner.cpp	2026-12-11 14:19:38.583165107 +0000
+@@ -1408,14 +1408,32 @@
+         return;
+     }
+ 
+-    IF_ASSERT_FAILED(f.positive()) {
+-        m_ticks = -f;
++    Score* score = this->score();
++    if (!f.positive()) {
++        EngravingItem* start = startElement();
++        EngravingItem* end = endElement();
++        LOGE("Aria spanner non-positive ticks repaired type=%s this=%p tick=%d tick2=%d oldTicks=%d requestedTicks=%d requested=%d/%d track=%zu track2=%zu anchor=%d start=%s/%p end=%s/%p score=%p",
++             typeName(),
++             this,
++             m_tick.ticks(),
++             tick2().ticks(),
++             m_ticks.ticks(),
++             f.ticks(),
++             f.numerator(),
++             f.denominator(),
++             track(),
++             effectiveTrack2(),
++             int(m_anchor),
++             start ? start->typeName() : "<null>",
++             start,
++             end ? end->typeName() : "<null>",
++             end,
++             score);
++        m_ticks = f.isZero() ? Fraction::eps() : -f;
+     } else {
+         m_ticks = f;
+     }
+ 
+-    Score* score = this->score();
+-
+     if (score) {
+         score->spannerMap().setDirty();
+     }
+diff -ruN '--exclude=.git' ms477/src/engraving/dom/stafflines.cpp aria/src/engraving/dom/stafflines.cpp
+--- a/src/engraving/dom/stafflines.cpp	2026-12-11 14:19:11.535191676 +0000
++++ b/src/engraving/dom/stafflines.cpp	2026-12-11 14:19:38.583165107 +0000
+@@ -60,8 +60,15 @@
+ 
+ PointF StaffLines::pagePos() const
+ {
++    // Aria: a measure that isn't on a system yet, or a staff index the system doesn't have,
++    // left null here and crashed the reader drawing a page (Play build 29). Fall back to the
++    // measure's own position (see compat/ENGINE.md).
+     System* system = measure()->system();
+-    return PointF(measure()->x() + system->x(), system->staff(staffIdx())->y() + system->y());
++    if (!system) {
++        return PointF(measure()->x(), 0.0);
++    }
++    const SysStaff* sysStaff = system->staff(staffIdx());
++    return PointF(measure()->x() + system->x(), (sysStaff ? sysStaff->y() : 0.0) + system->y());
+ }
+ 
+ //---------------------------------------------------------
+diff -ruN '--exclude=.git' ms477/src/engraving/editing/addremoveelement.cpp aria/src/engraving/editing/addremoveelement.cpp
+--- a/src/engraving/editing/addremoveelement.cpp	2026-12-11 14:19:11.541191777 +0000
++++ b/src/engraving/editing/addremoveelement.cpp	2026-12-11 14:19:38.589165180 +0000
+@@ -215,11 +215,20 @@
+             score->doUndoRemoveElement(tieBack);
+         }
+     }
+-    for (Spanner* s : note->spannerBack()) {
+-        score->doUndoRemoveElement(s);
++    // Aria: iterate over copies; removing a spanner erases it from these lists (reading past
++    // their end with two or more attached lines), and can remove a companion spanner too (a
++    // guitar bend's hold), so skip any that is no longer attached rather than removing it twice.
++    const std::vector<Spanner*> spannersBack = note->spannerBack();
++    for (Spanner* s : spannersBack) {
++        if (muse::contains(note->spannerBack(), s)) {
++            score->doUndoRemoveElement(s);
++        }
+     }
+-    for (Spanner* s : note->spannerFor()) {
+-        score->doUndoRemoveElement(s);
++    const std::vector<Spanner*> spannersFor = note->spannerFor();
++    for (Spanner* s : spannersFor) {
++        if (muse::contains(note->spannerFor(), s)) {
++            score->doUndoRemoveElement(s);
++        }
+     }
+ }
+ 
+diff -ruN '--exclude=.git' ms477/src/engraving/editing/addremoveelement.h aria/src/engraving/editing/addremoveelement.h
+--- a/src/engraving/editing/addremoveelement.h	2026-12-11 14:19:11.542127452 +0000
++++ b/src/engraving/editing/addremoveelement.h	2026-12-11 14:19:38.590211753 +0000
+@@ -61,6 +61,7 @@
+     void redo(EditData*) override;
+     void cleanup(bool) override;
+     const char* name() const override;
++    EngravingItem* removedElement() const { return element; } // Aria: see Score::endCmd
+ 
+     bool isFiltered(UndoCommand::Filter f, const EngravingItem* target) const override;
+ 
+diff -ruN '--exclude=.git' ms477/src/engraving/editing/cmd.cpp aria/src/engraving/editing/cmd.cpp
+--- a/src/engraving/editing/cmd.cpp	2026-12-11 14:19:11.542191794 +0000
++++ b/src/engraving/editing/cmd.cpp	2026-12-11 14:19:38.590211753 +0000
+@@ -84,6 +84,7 @@
+ #include "../dom/tuplet.h"
+ #include "../dom/utils.h"
+ 
++#include "addremoveelement.h"
+ #include "editchord.h"
+ #include "editnote.h"
+ #include "editproperty.h"
+@@ -397,6 +398,31 @@
+     changesChannel().send(result);
+ }
+ 
++// Aria: a command can remove a tuplet and then put chords back into it. Entering a note over a
++// tuplet's only chord does: makeGap removes the chord, which also removes the emptied tuplet
++// (RemoveElement), then makeGap and setNoteRest fill the gap inside that tuplet again. For a
++// tuplet, RemoveElement changes nothing in the score; it only makes the undo stack its owner,
++// which deletes it when the stack goes. Left in place, the next removal of the tuplet owned it
++// a second time and closing the score freed it twice. Drop the ownership of every tuplet that
++// is still in use when the command ends (see compat/ENGINE.md).
++static void keepTupletsStillInUse(UndoCommand* macro)
++{
++    std::vector<UndoCommand*> stale;
++    for (UndoCommand* command : macro->commands()) {
++        if (command->type() != CommandType::RemoveElement) {
++            continue;
++        }
++        EngravingItem* element = static_cast<RemoveElement*>(command)->removedElement();
++        if (element && element->isTuplet() && !toTuplet(element)->elements().empty()) {
++            stale.push_back(command);
++        }
++    }
++    for (UndoCommand* command : stale) {
++        macro->takeChild(command);
++        delete command;
++    }
++}
++
+ //---------------------------------------------------------
+ //   endCmd
+ ///   End a GUI command by (if \a undo) ending a user-visible undo
+@@ -421,6 +447,8 @@
+ 
+     if (rollback) {
+         undoStack()->activeCommand()->unwind();
++    } else {
++        keepTupletsStillInUse(undoStack()->activeCommand());
+     }
+ 
+     update(false, layoutAllParts);
+diff -ruN '--exclude=.git' ms477/src/engraving/editing/edit.cpp aria/src/engraving/editing/edit.cpp
+--- a/src/engraving/editing/edit.cpp	2026-12-11 14:19:11.543191810 +0000
++++ b/src/engraving/editing/edit.cpp	2026-12-11 14:19:38.591165204 +0000
+@@ -3366,7 +3366,12 @@
+ 
+ void Score::deleteMeasures(MeasureBase* mbStart, MeasureBase* mbEnd, bool preserveTies)
+ {
+-    select(0, SelectType::SINGLE, 0);
++    // Aria: deselect in every score, not only this one. The measures are removed from the
++    // linked parts too, and a part's selection left pointing into them made the next edit
++    // there (for example adding text) use a removed measure (see compat/ENGINE.md).
++    for (Score* linkedScore : scoreList()) {
++        linkedScore->select(0, SelectType::SINGLE, 0);
++    }
+ 
+     if (mbEnd->isMeasure()) {
+         Measure* mbEndMeasure = toMeasure(mbEnd);
+@@ -3871,7 +3876,15 @@
+             continue;
+         }
+ 
++        // Aria: the set below holds a grace note's articulations as well as the grace note, and
++        // removing the grace note's anchored elements removes them too. Depending on the set's order
++        // an articulation was removed a second time, and closing the score freed it twice
++        // (see compat/ENGINE.md).
++        std::unordered_set<EngravingItem*> removedWithGrace;
+         for (EngravingItem* elem : collectElementsAnchoredToChordRest(cr1)) {
++            if (muse::contains(removedWithGrace, elem)) {
++                continue;
++            }
+             if (!elem->isChord()) {
+                 if (filter.canSelect(elem)) {
+                     undoRemoveElement(elem);
+@@ -3892,6 +3905,7 @@
+                 if (filter.canSelect(graceElem)) {
+                     // Delete elements anchored to grace note...
+                     undoRemoveElement(graceElem);
++                    removedWithGrace.insert(graceElem);
+                 }
+             }
+             if (filter.canSelect(elem)) {
+@@ -7202,6 +7216,10 @@
+             int diff = static_cast<int>(tr2 - sp->track());
+             nsp->setTrack2(linkedTrack + diff);
+             nsp->setTrack(linkedTrack);
++            if (sp != nsp) {
++                // linkedClone() keeps the source spanner's parent; reset it after re-scoring.
++                nsp->moveToDummy();
++            }
+ 
+             // determine start/end element for slurs
+             // this is only necessary if start/end element is
+@@ -7933,7 +7951,17 @@
+         }
+     }
+ 
++    // Aria: undoRemoveElement also removes a spanner's linked copies (e.g. on a linked tab staff),
++    // which may be in this set too; removing those again left two undo commands owning the same
++    // spanner, freed twice when the score closes. Found by the random-edit stress test.
++    std::set<EngravingObject*> removedWithLinks;
+     for (Spanner* s : spannersToRemove) {
++        if (removedWithLinks.count(s)) {
++            continue;
++        }
++        for (EngravingObject* linked : s->linkList()) {
++            removedWithLinks.insert(linked);
++        }
+         undoRemoveElement(s);
+     }
+ 
+diff -ruN '--exclude=.git' ms477/src/engraving/editing/undo.h aria/src/engraving/editing/undo.h
+--- a/src/engraving/editing/undo.h	2026-12-11 14:19:11.546191861 +0000
++++ b/src/engraving/editing/undo.h	2026-12-11 14:19:38.594165241 +0000
+@@ -178,6 +178,8 @@
+     virtual void redo(EditData*);
+     void appendChild(UndoCommand* cmd) { m_childCommands.push_back(cmd); }
+     UndoCommand* removeChild() { return muse::takeLast(m_childCommands); }
++    // Aria: take one child out without running it; the caller deletes it (Score::endCmd).
++    bool takeChild(UndoCommand* cmd) { return muse::remove(m_childCommands, cmd); }
+     size_t childCount() const { return m_childCommands.size(); }
+     void unwind();
+     const std::vector<UndoCommand*>& commands() const { return m_childCommands; }
+@@ -305,6 +307,14 @@
+ 
+     void mergeCommands(size_t startIdx);
+     void cleanRedoStack() { remove(m_currentIndex); }
++    // Aria: drop every undo and redo step, keeping whether the score counts as modified. Used when
++    // a part score is built from the score as it is now (see compat/ENGINE.md).
++    void clearHistory()
++    {
++        const bool clean = isClean();
++        remove(0);
++        m_cleanState = clean ? m_stateList[m_currentIndex] : -1;
++    }
+ 
+ private:
+     void remove(size_t idx);
+diff -ruN '--exclude=.git' ms477/src/engraving/infrastructure/mscreader.cpp aria/src/engraving/infrastructure/mscreader.cpp
+--- a/src/engraving/infrastructure/mscreader.cpp	2026-12-11 14:19:11.547504583 +0000
++++ b/src/engraving/infrastructure/mscreader.cpp	2026-12-11 14:19:38.595678647 +0000
+@@ -21,6 +21,8 @@
+  */
+ #include "mscreader.h"
+ 
++#include <algorithm>
++
+ #include "io/file.h"
+ #include "io/fileinfo.h"
+ #include "io/dir.h"
+@@ -183,6 +185,18 @@
+             names.push_back(FileInfo(filePath).completeBaseName());
+         }
+     }
++
++    //! NOTE Aria: a folder is listed in no particular order, so parts would come back reordered.
++    //! Excerpts are saved as "<index>_<name>"; when every name has that prefix, follow it.
++    auto indexOf = [](const String& name) {
++        const size_t underscore = name.indexOf(u'_');
++        bool ok = underscore != muse::nidx && underscore > 0;
++        const int index = ok ? name.left(underscore).toInt(&ok) : -1;
++        return ok ? index : -1;
++    };
++    if (std::all_of(names.begin(), names.end(), [&](const String& name) { return indexOf(name) >= 0; })) {
++        std::stable_sort(names.begin(), names.end(), [&](const String& a, const String& b) { return indexOf(a) < indexOf(b); });
++    }
+     return names;
+ }
+ 
+diff -ruN '--exclude=.git' ms477/src/engraving/playback/renderers/bendsrenderer.cpp aria/src/engraving/playback/renderers/bendsrenderer.cpp
+--- a/src/engraving/playback/renderers/bendsrenderer.cpp	2026-12-11 14:19:11.551191944 +0000
++++ b/src/engraving/playback/renderers/bendsrenderer.cpp	2026-12-11 14:19:38.599834960 +0000
+@@ -31,6 +31,8 @@
+ #include "dom/note.h"
+ #include "dom/guitarbend.h"
+ 
++#include <unordered_set>
++
+ using namespace mu::engraving;
+ using namespace muse;
+ 
+diff -ruN '--exclude=.git' ms477/src/engraving/rendering/paintoptions.h aria/src/engraving/rendering/paintoptions.h
+--- a/src/engraving/rendering/paintoptions.h	2026-12-11 14:19:11.553531074 +0000
++++ b/src/engraving/rendering/paintoptions.h	2026-12-11 14:19:38.601828633 +0000
+@@ -21,10 +21,21 @@
+  */
+ #pragma once
+ 
++#include <functional>
++
++#include "draw/types/color.h"
++
++namespace mu::engraving {
++class EngravingItem;
++}
++
+ namespace mu::engraving::rendering {
+ struct PaintOptions
+ {
+     bool isPrinting = false;
+     bool invertColors = false;
++
++    // Aria: lets the host recolor items (e.g. its own selection colors) while painting.
++    std::function<muse::Color(const EngravingItem* item, muse::Color defaultColor)> overrideItemColor;
+ };
+ }
+diff -ruN '--exclude=.git' ms477/src/engraving/rendering/score/chordlayout.cpp aria/src/engraving/rendering/score/chordlayout.cpp
+--- a/src/engraving/rendering/score/chordlayout.cpp	2026-12-11 14:19:11.555192011 +0000
++++ b/src/engraving/rendering/score/chordlayout.cpp	2026-12-11 14:19:38.603165351 +0000
+@@ -2540,9 +2540,7 @@
+                     }
+                 }
+             }
+-            IF_ASSERT_FAILED(finished) {
+-                // this should never happen
+-                // the note is on a line and topDownNotes and bottomUpNotes are all of the lined notes
++            if (!finished) {
+                 note->setDotRelativeLine(0);
+             }
+         } else {
+diff -ruN '--exclude=.git' ms477/src/engraving/rendering/score/horizontalspacing.cpp aria/src/engraving/rendering/score/horizontalspacing.cpp
+--- a/src/engraving/rendering/score/horizontalspacing.cpp	2026-12-11 14:19:11.556192028 +0000
++++ b/src/engraving/rendering/score/horizontalspacing.cpp	2026-12-11 14:19:38.604165363 +0000
+@@ -292,7 +292,8 @@
+         placedSegments.back().xPosInSystemCoords += leadingSpace;
+ 
+         if (curSeg->isChordRestType()) {
+-            bool isFirstCROfSystem = curSeg->rtick().isZero() && curSeg->measure()->isFirstInSystem();
++            const Measure* measure = curSeg->measure();
++            bool isFirstCROfSystem = curSeg->rtick().isZero() && measure && measure->system() && measure->isFirstInSystem();
+             if (isFirstCROfSystem) {
+                 double xMinSystemHeaderDist = ctx.system->leftMargin() + curSeg->style().styleMM(Sid::systemHeaderMinStartOfSystemDistance);
+                 placedSegments.back().xPosInSystemCoords = std::max(placedSegments.back().xPosInSystemCoords, xMinSystemHeaderDist);
+@@ -347,7 +348,7 @@
+     double x = -DBL_MAX;
+     int prevCRSegmentsCount = 0;
+ 
+-    if (segment->measure()->isFirstInSystem()) {
++    if (segment->measure() && segment->measure()->system() && segment->measure()->isFirstInSystem()) {
+         checkLyricsAgainstLeftMargin(segment, x, ctx);
+     }
+ 
+@@ -499,7 +500,8 @@
+         SegmentPosition& segPos = segPositions[i - 1];
+         double x = segPos.xPosInSystemCoords;
+         Segment* seg = segPos.segment;
+-        if (!seg->measure()->isLastInSystem()) {
++        const Measure* measure = seg->measure();
++        if (!measure || !measure->system() || !measure->isLastInSystem()) {
+             break;
+         }
+         if (seg->isChordRestType()) {
+@@ -1391,9 +1393,11 @@
+         return w;
+     }
+ 
++    const Measure* fMeasure = f->measure();
+     const bool repeatSeg = f->isStartRepeatBarLineType() || ns->isStartRepeatBarLineType();
+     const bool endOfSystem = f->isChordRestType() && !(ns->isChordRestType() || ns->isStartRepeatBarLineType())
+-                             && (f->measure()->isLastInSystem() || f->measure()->next()->isHBox());
++                             && fMeasure
++                             && ((fMeasure->system() && fMeasure->isLastInSystem()) || fMeasure->next()->isHBox());
+     const bool systemEnd = repeatSeg || endOfSystem;
+ 
+     computeHangingLineWidth(f, ns, w, systemHeaderGap, systemEnd);
+@@ -1409,10 +1413,12 @@
+                                                                           SegmentType::Ambitus,
+                                                                           SegmentType::TimeSig,
+                                                                           SegmentType::TimeSigStartRepeatAnnounce };
++    const Measure* nextMeasure = nextSeg ? nextSeg->measure() : nullptr;
+ 
+     return muse::contains(HEADER_SEGMENT_TYPES, seg->segmentType())
+            && seg->rtick().isZero() && !seg->hasTimeSigAboveStaves()
+-           && (nextSeg->measure()->isFirstInSystem() || nextSeg->measure()->prev()->isHBox())
++           && nextMeasure
++           && ((nextMeasure->system() && nextMeasure->isFirstInSystem()) || nextMeasure->prev()->isHBox())
+            && (nextSeg->isStartRepeatBarLineType() || nextSeg->isChordRestType());
+ }
+ 
+diff -ruN '--exclude=.git' ms477/src/engraving/rendering/score/markerlayout.cpp aria/src/engraving/rendering/score/markerlayout.cpp
+--- a/src/engraving/rendering/score/markerlayout.cpp	2026-12-11 14:19:11.556192028 +0000
++++ b/src/engraving/rendering/score/markerlayout.cpp	2026-12-11 14:19:38.605165375 +0000
+@@ -81,7 +81,7 @@
+             blWidth = -ctx.conf().styleS(Sid::endBarWidth).toMM(item->spatium());
+         } else if (endRepeat) {
+             blWidth = ctx.conf().styleS(Sid::endBarWidth).toMM(item->spatium());
+-        } else if ((measure->isFirstInSystem() || (measure->prev() && !measure->prev()->isMeasure())) && !rightMarker) {
++        } else if (((measure->system() && measure->isFirstInSystem()) || (measure->prev() && !measure->prev()->isMeasure())) && !rightMarker) {
+             // Start of score
+             const BarLine* bl =  measure->startBarLine();
+             blWidth = bl ? -bl->width() : 0.0;
+diff -ruN '--exclude=.git' ms477/src/engraving/rendering/score/masklayout.cpp aria/src/engraving/rendering/score/masklayout.cpp
+--- a/src/engraving/rendering/score/masklayout.cpp	2026-12-11 14:19:11.556192028 +0000
++++ b/src/engraving/rendering/score/masklayout.cpp	2026-12-11 14:19:38.605165375 +0000
+@@ -83,7 +83,8 @@
+ void MaskLayout::computeBarlineMasks(const Segment* barlineSement, const System* system, const std::vector<TextBase*>& allSystemText,
+                                      LayoutContext& ctx)
+ {
+-    if (barlineSement->measure()->isLastInSystem() && barlineSement == barlineSement->measure()->lastEnabled()) {
++    const Measure* measure = barlineSement->measure();
++    if (measure && measure->system() && measure->isLastInSystem() && barlineSement == measure->lastEnabled()) {
+         return;
+     }
+ 
+diff -ruN '--exclude=.git' ms477/src/engraving/rendering/score/scorehorizontalviewlayout.cpp aria/src/engraving/rendering/score/scorehorizontalviewlayout.cpp
+--- a/src/engraving/rendering/score/scorehorizontalviewlayout.cpp	2026-12-11 14:19:11.558192062 +0000
++++ b/src/engraving/rendering/score/scorehorizontalviewlayout.cpp	2026-12-11 14:19:38.607165399 +0000
+@@ -85,7 +85,7 @@
+     // m->system() will return a nullptr. We need to find the multi measure
+     // rest which replaces the measure range
+ 
+-    if (!m->system() && m->isMeasure() && toMeasure(m)->hasMMRest()) {
++    if (ctx.conf().styleB(Sid::createMultiMeasureRests) && !m->system() && m->isMeasure() && toMeasure(m)->hasMMRest()) {
+         LOGD("  don’t start with mmrest");
+         m = toMeasure(m)->mmRest();
+     }
+diff -ruN '--exclude=.git' ms477/src/engraving/rendering/score/scorepageviewlayout.cpp aria/src/engraving/rendering/score/scorepageviewlayout.cpp
+--- a/src/engraving/rendering/score/scorepageviewlayout.cpp	2026-12-11 14:19:11.558192062 +0000
++++ b/src/engraving/rendering/score/scorepageviewlayout.cpp	2026-12-11 14:19:38.607165399 +0000
+@@ -71,7 +71,7 @@
+         // if the first measure of the score is part of a multi measure rest
+         // m->system() will return a nullptr. We need to find the multi measure
+         // rest which replaces the measure range
+-        if (!m->system() && m->isMeasure() && toMeasure(m)->hasMMRest()) {
++        if (ctx.conf().styleB(Sid::createMultiMeasureRests) && !m->system() && m->isMeasure() && toMeasure(m)->hasMMRest()) {
+             LOGD("  don’t start with mmrest");
+             m = toMeasure(m)->mmRest();
+         }
+diff -ruN '--exclude=.git' ms477/src/engraving/rendering/score/scoreverticalviewlayout.cpp aria/src/engraving/rendering/score/scoreverticalviewlayout.cpp
+--- a/src/engraving/rendering/score/scoreverticalviewlayout.cpp	2026-12-11 14:19:11.559192078 +0000
++++ b/src/engraving/rendering/score/scoreverticalviewlayout.cpp	2026-12-11 14:19:38.607165399 +0000
+@@ -67,7 +67,7 @@
+     // m->system() will return a nullptr. We need to find the multi measure
+     // rest which replaces the measure range
+ 
+-    if (!m->system() && m->isMeasure() && toMeasure(m)->hasMMRest()) {
++    if (ctx.conf().styleB(Sid::createMultiMeasureRests) && !m->system() && m->isMeasure() && toMeasure(m)->hasMMRest()) {
+         LOGD("  don’t start with mmrest");
+         m = toMeasure(m)->mmRest();
+     }
+diff -ruN '--exclude=.git' ms477/src/engraving/rendering/score/slurtielayout.cpp aria/src/engraving/rendering/score/slurtielayout.cpp
+--- a/src/engraving/rendering/score/slurtielayout.cpp	2026-12-11 14:19:11.559192078 +0000
++++ b/src/engraving/rendering/score/slurtielayout.cpp	2026-12-11 14:19:38.608165411 +0000
+@@ -2006,7 +2006,7 @@
+     const Measure* measure = seg->measure();
+     const System* system = measure->system();
+ 
+-    if (seg->measure()->isFirstInSystem() && !outgoing) {
++    if (measure->system() && measure->isFirstInSystem() && !outgoing) {
+         sPos.p1 = PointF((system ? system->firstNoteRestSegmentX(true) : 0), sPos.p2.y());
+         return;
+     }
+diff -ruN '--exclude=.git' ms477/src/engraving/rendering/score/systemlayout.cpp aria/src/engraving/rendering/score/systemlayout.cpp
+--- a/src/engraving/rendering/score/systemlayout.cpp	2026-12-11 14:19:11.560192095 +0000
++++ b/src/engraving/rendering/score/systemlayout.cpp	2026-12-11 14:19:38.608165411 +0000
+@@ -164,7 +164,7 @@
+                 updateCrossBeams(system, ctx);
+             }
+ 
+-            if (m->isFirstInSystem()) {
++            if (m->system() && m->isFirstInSystem()) {
+                 layoutSystemMinWidth = curSysWidth;
+                 SystemLayout::layoutSystem(system, ctx, curSysWidth, ctx.state().firstSystem(), ctx.state().firstSystemIndent());
+                 MeasureLayout::addSystemHeader(m, ctx.state().firstSystem(), ctx);
+diff -ruN '--exclude=.git' ms477/src/engraving/rw/mscloader.cpp aria/src/engraving/rw/mscloader.cpp
+--- a/src/engraving/rw/mscloader.cpp	2026-12-11 14:19:11.563614692 +0000
++++ b/src/engraving/rw/mscloader.cpp	2026-12-11 14:19:38.612220714 +0000
+@@ -206,6 +206,8 @@
+             }
+ 
+             masterScore->addExcerpt(ex);
++            // The excerpt score came from the package; later initExcerpt() must not rebuild it.
++            masterScore->markExcerptInited(ex);
+         }
+     }
+ 
+diff -ruN '--exclude=.git' ms477/src/engraving/rw/read114/read114.cpp aria/src/engraving/rw/read114/read114.cpp
+--- a/src/engraving/rw/read114/read114.cpp	2026-12-11 14:19:11.564192162 +0000
++++ b/src/engraving/rw/read114/read114.cpp	2026-12-11 14:19:38.613165472 +0000
+@@ -3150,6 +3150,7 @@
+             excerpt->setExcerptScore(nscore);
+             nscore->style().set(Sid::createMultiMeasureRests, true);
+             Excerpt::createExcerpt(excerpt);
++            masterScore->markExcerptInited(excerpt);
+         }
+     }
+     // volta offsets in older scores are hardcoded to be relative to a voltaY of -2.0sp
+diff -ruN '--exclude=.git' ms477/src/engraving/rw/read410/tread.cpp aria/src/engraving/rw/read410/tread.cpp
+--- a/src/engraving/rw/read410/tread.cpp	2026-12-11 14:19:11.567192213 +0000
++++ b/src/engraving/rw/read410/tread.cpp	2026-12-11 14:19:38.615703863 +0000
+@@ -4692,5 +4692,17 @@
+         return;
+     }
+ 
++    if (endMeas->isBefore(startMeas)) {
++        LOGW() << "Skipping invalid system lock with end before start";
++        return;
++    }
++
++    const SystemLocks* systemLocks = score->systemLocks();
++    if (systemLocks->lockContaining(startMeas) || systemLocks->lockContaining(endMeas)
++        || !systemLocks->locksContainedInRange(startMeas, endMeas).empty()) {
++        LOGW() << "Skipping overlapping system lock";
++        return;
++    }
++
+     score->addSystemLock(new SystemLock(startMeas, endMeas));
+ }
+diff -ruN '--exclude=.git' ms477/src/engraving/rw/read460/tread.cpp aria/src/engraving/rw/read460/tread.cpp
+--- a/src/engraving/rw/read460/tread.cpp	2026-12-11 14:19:11.567808044 +0000
++++ b/src/engraving/rw/read460/tread.cpp	2026-12-11 14:19:38.616165509 +0000
+@@ -4762,6 +4762,18 @@
+         return;
+     }
+ 
++    if (endMeas->isBefore(startMeas)) {
++        LOGW() << "Skipping invalid system lock with end before start";
++        return;
++    }
++
++    const SystemLocks* systemLocks = score->systemLocks();
++    if (systemLocks->lockContaining(startMeas) || systemLocks->lockContaining(endMeas)
++        || !systemLocks->locksContainedInRange(startMeas, endMeas).empty()) {
++        LOGW() << "Skipping overlapping system lock";
++        return;
++    }
++
+     score->addSystemLock(new SystemLock(startMeas, endMeas));
+ }
+ 
+diff -ruN '--exclude=.git' ms477/src/framework/audio/devtools/inputlag.h aria/src/framework/audio/devtools/inputlag.h
+--- a/src/framework/audio/devtools/inputlag.h	2026-12-11 14:19:11.664469073 +0000
++++ b/src/framework/audio/devtools/inputlag.h	2026-12-11 14:19:38.719578693 +0000
+@@ -29,8 +29,10 @@
+ #define START_INPUT_LAG_TIMER TIMER_START("InputLag")
+ 
+ #define STOP_INPUT_LAG_TIMER \
+-    TIMER_PRINT("InputLag") \
+-    TIMER_STOP("InputLag")
++    do { \
++        TIMER_PRINT("InputLag"); \
++        TIMER_STOP("InputLag"); \
++    } while (false)
+ 
+ #define INPUT_LAG_TIMER_STARTED TIMER_STARTED("InputLag")
+ }
+diff -ruN '--exclude=.git' ms477/src/framework/audio/thirdparty/fluidsynth/fluidsynth-2.3.3/src/utils/fluidsynth_priv.h aria/src/framework/audio/thirdparty/fluidsynth/fluidsynth-2.3.3/src/utils/fluidsynth_priv.h
+--- a/src/framework/audio/thirdparty/fluidsynth/fluidsynth-2.3.3/src/utils/fluidsynth_priv.h	2026-12-11 14:19:11.765195530 +0000
++++ b/src/framework/audio/thirdparty/fluidsynth/fluidsynth-2.3.3/src/utils/fluidsynth_priv.h	2026-12-11 14:19:38.826266594 +0000
+@@ -94,10 +94,10 @@
+ #include <stdlib.h>
+ #ifdef _MSC_VER
+ #  define FLUID_DECLARE_VLA(_type, _name, _len) \
+-     _type* _name = _alloca(_len*sizeof(_type))
++     _type* _name = _alloca((_len) * sizeof(_type))
+ #else
+ #  define FLUID_DECLARE_VLA(_type, _name, _len) \
+-     _type* _name = alloca(_len*sizeof(_type))
++     _type* _name = alloca((_len) * sizeof(_type))
+ #endif
+ 
+ #else // NO_GLIB
+diff -ruN '--exclude=.git' ms477/src/framework/draw/CMakeLists.txt aria/src/framework/draw/CMakeLists.txt
+--- a/src/framework/draw/CMakeLists.txt	2026-12-11 14:19:11.970320254 +0000
++++ b/src/framework/draw/CMakeLists.txt	2026-12-11 14:19:39.044170716 +0000
+@@ -76,49 +76,51 @@
+         internal/qimageprovider.cpp
+         internal/qimagepainterprovider.cpp
+         internal/qimagepainterprovider.h
+-    )
+-
+-    # fonts
+-    target_sources(muse_draw PRIVATE
+         internal/fontproviderdispatcher.cpp
+         internal/fontproviderdispatcher.h
+-
+         internal/qfontprovider.cpp
+         internal/qfontprovider.h
+-        #internal/fontengineft.cpp
+-        #internal/fontengineft.h
++        internal/fontsdatabase.cpp
++        internal/fontsdatabase.h
++    )
+ 
++    if (CMAKE_SYSTEM_NAME STREQUAL "iOS" OR ANDROID)
++        target_compile_definitions(muse_draw PRIVATE DRAW_QT_FONT_PROVIDER_ONLY)
++    else()
++        # fonts
++        target_sources(muse_draw PRIVATE
++            #internal/fontengineft.cpp
++            #internal/fontengineft.h
+         internal/ifontsengine.h
+         internal/ifontsdatabase.h
+         internal/ifontface.h
+         internal/fontprovider.cpp
+         internal/fontprovider.h
+-        internal/fontsdatabase.cpp
+-        internal/fontsdatabase.h
+         internal/fontsengine.cpp
+         internal/fontsengine.h
+         internal/fontfaceft.cpp
+         internal/fontfaceft.h
+         internal/fontfacedu.cpp
+         internal/fontfacedu.h
+-    )
++        )
+ 
+-    include(cmake/SetupFreeType.cmake)
+-    include(cmake/SetupHarfBuzz.cmake)
++        include(cmake/SetupFreeType.cmake)
++        include(cmake/SetupHarfBuzz.cmake)
+ 
+-    target_compile_definitions(muse_draw PUBLIC MUSE_MODULE_DRAW_USE_QTTEXTDRAW)
++        target_compile_definitions(muse_draw PUBLIC MUSE_MODULE_DRAW_USE_QTTEXTDRAW)
+ 
+-    target_link_libraries(muse_draw PRIVATE
+-        ${FREETYPE_LIBRARIES}
+-        ${HARFBUZZ_LIBRARIES}
+-        #msdfgen
+-    )
+-
+-    target_include_directories(muse_draw PRIVATE
+-        ${FREETYPE_INCLUDE_DIRS}
+-        ${HARFBUZZ_INCLUDE_DIRS}
+-        #${MSDFGEN_INCLUDE_DIRS}
+-    )
++        target_link_libraries(muse_draw PRIVATE
++            ${FREETYPE_LIBRARIES}
++            ${HARFBUZZ_LIBRARIES}
++            #msdfgen
++        )
++
++        target_include_directories(muse_draw PRIVATE
++            ${FREETYPE_INCLUDE_DIRS}
++            ${HARFBUZZ_INCLUDE_DIRS}
++            #${MSDFGEN_INCLUDE_DIRS}
++        )
++    endif()
+ 
+ endif()
+ 
+diff -ruN '--exclude=.git' ms477/src/framework/draw/cmake/SetupHarfBuzz.cmake aria/src/framework/draw/cmake/SetupHarfBuzz.cmake
+--- a/src/framework/draw/cmake/SetupHarfBuzz.cmake	2026-12-11 14:19:11.971239063 +0000
++++ b/src/framework/draw/cmake/SetupHarfBuzz.cmake	2026-12-11 14:19:39.044954820 +0000
+@@ -37,6 +37,46 @@
+ # If not MUE_COMPILE_USE_SYSTEM_HARFBUZZ, or if it was not found,
+ # download and build harfbuzz
+ 
++if(CMAKE_SYSTEM_NAME STREQUAL "iOS" AND SCORE_RENDER_QT_TARGET_ROOT)
++    set(qt_harfbuzz_include_dir ${SCORE_RENDER_QT_TARGET_ROOT}/include/QtHarfbuzz/harfbuzz)
++    set(qt_harfbuzz_debug_lib ${SCORE_RENDER_QT_TARGET_ROOT}/lib/libQt6BundledHarfbuzz_debug.a)
++    set(qt_harfbuzz_release_lib ${SCORE_RENDER_QT_TARGET_ROOT}/lib/libQt6BundledHarfbuzz.a)
++    if(EXISTS /opt/homebrew/include/harfbuzz/hb-ft.h)
++        set(qt_harfbuzz_ft_include_dir /opt/homebrew/include/harfbuzz)
++    elseif(EXISTS /usr/local/include/harfbuzz/hb-ft.h)
++        set(qt_harfbuzz_ft_include_dir /usr/local/include/harfbuzz)
++    else()
++        find_path(qt_harfbuzz_ft_include_dir hb-ft.h
++            HINTS
++                /opt/homebrew/include
++                /usr/local/include
++            PATH_SUFFIXES
++                harfbuzz
++                include/harfbuzz
++        )
++    endif()
++
++    if(EXISTS ${qt_harfbuzz_include_dir}/hb.h AND EXISTS ${qt_harfbuzz_release_lib})
++        add_library(muse_qt_bundled_harfbuzz STATIC IMPORTED GLOBAL)
++        set_target_properties(muse_qt_bundled_harfbuzz PROPERTIES
++            IMPORTED_CONFIGURATIONS "Debug;Release;RelWithDebInfo;MinSizeRel"
++            IMPORTED_LOCATION_DEBUG ${qt_harfbuzz_debug_lib}
++            IMPORTED_LOCATION_RELEASE ${qt_harfbuzz_release_lib}
++            IMPORTED_LOCATION_RELWITHDEBINFO ${qt_harfbuzz_release_lib}
++            IMPORTED_LOCATION_MINSIZEREL ${qt_harfbuzz_release_lib}
++            INTERFACE_INCLUDE_DIRECTORIES ${qt_harfbuzz_include_dir}
++        )
++
++        set(HARFBUZZ_LIBRARIES muse_qt_bundled_harfbuzz)
++        set(HARFBUZZ_INCLUDE_DIRS ${qt_harfbuzz_include_dir})
++        if(qt_harfbuzz_ft_include_dir)
++            list(APPEND HARFBUZZ_INCLUDE_DIRS ${qt_harfbuzz_ft_include_dir})
++        endif()
++        message(STATUS "Using Qt bundled HarfBuzz from ${SCORE_RENDER_QT_TARGET_ROOT}")
++        return()
++    endif()
++endif()
++
+ set(REMOTE_ROOT_URL https://raw.githubusercontent.com/musescore/muse_deps/legacy)
+ set(remote_url ${REMOTE_ROOT_URL}/harfbuzz/12.3.0)
+ set(local_path ${PROJECT_BINARY_DIR}/_deps/harfbuzz)
+diff -ruN '--exclude=.git' ms477/src/framework/draw/drawmodule.cpp aria/src/framework/draw/drawmodule.cpp
+--- a/src/framework/draw/drawmodule.cpp	2026-12-11 14:19:11.971239063 +0000
++++ b/src/framework/draw/drawmodule.cpp	2026-12-11 14:19:39.044954820 +0000
+@@ -26,11 +26,10 @@
+ #ifndef DRAW_NO_INTERNAL
+ #include "internal/qfontprovider.h"
+ #include "internal/qimageprovider.h"
+-
+-#include "internal/fontproviderdispatcher.h"
+-#include "internal/fontprovider.h"
+-#include "internal/fontsengine.h"
+ #include "internal/fontsdatabase.h"
++#ifndef DRAW_QT_FONT_PROVIDER_ONLY
++#include "internal/fontsengine.h"
++#endif
+ #endif
+ 
+ #include "muse_framework_config.h"
+@@ -51,10 +50,12 @@
+ 
+     auto qtFProvider = std::make_shared<QFontProvider>();
+ 
+-    m_fontsEngine = std::make_shared<FontsEngine>(iocContext());
+     ioc()->registerExport<draw::IFontProvider>(moduleName(), qtFProvider);
+-    ioc()->registerExport<draw::IFontsEngine>(moduleName(), m_fontsEngine);
+     ioc()->registerExport<draw::IFontsDatabase>(moduleName(), new FontsDatabase());
++#ifndef DRAW_QT_FONT_PROVIDER_ONLY
++    m_fontsEngine = std::make_shared<FontsEngine>(iocContext());
++    ioc()->registerExport<draw::IFontsEngine>(moduleName(), m_fontsEngine);
++#endif
+ 
+ #endif // DRAW_NO_INTERNAL
+ }
+@@ -62,6 +63,8 @@
+ void DrawModule::onInit(const IApplication::RunMode&)
+ {
+ #ifndef DRAW_NO_INTERNAL
++#ifndef DRAW_QT_FONT_PROVIDER_ONLY
+     m_fontsEngine->init();
++#endif
+ #endif // DRAW_NO_INTERNAL
+ }
+diff -ruN '--exclude=.git' ms477/src/framework/draw/internal/qimageprovider.cpp aria/src/framework/draw/internal/qimageprovider.cpp
+--- a/src/framework/draw/internal/qimageprovider.cpp	2026-12-11 14:19:11.972198998 +0000
++++ b/src/framework/draw/internal/qimageprovider.cpp	2026-12-11 14:19:39.045291923 +0000
+@@ -1,6 +1,7 @@
+ #include "qimageprovider.h"
+ 
+ #include <QBuffer>
++#include <QImageReader>
+ 
+ #include "qimagepainterprovider.h"
+ #include "types/pixmap.h"
+@@ -13,6 +14,21 @@
+ 
+ std::shared_ptr<Pixmap> QImageProvider::createPixmap(const ByteArray& data) const
+ {
++    // Aria: a Pixmap holds encoded bytes that every reader decodes with
++    // QPixmap::loadFromData, which accepts any format Qt can read. Keep the
++    // file's own bytes and read the size from its header, instead of decoding
++    // the image and re-encoding it as PNG, which takes seconds for a large
++    // picture in a title frame.
++    {
++        QByteArray bytes = data.toQByteArrayNoCopy();
++        QBuffer buffer(&bytes);
++        QImageReader reader(&buffer);
++        const QSize size = reader.canRead() ? reader.size() : QSize();
++        if (size.isValid() && !size.isEmpty()) {
++            return std::make_shared<Pixmap>(data, Size(size.width(), size.height()));
++        }
++    }
++
+     QImage image;
+     image.loadFromData(data.toQByteArrayNoCopy());
+ 
+diff -ruN '--exclude=.git' ms477/src/framework/global/CMakeLists.txt aria/src/framework/global/CMakeLists.txt
+--- a/src/framework/global/CMakeLists.txt	2026-12-11 14:19:12.062224490 +0000
++++ b/src/framework/global/CMakeLists.txt	2026-12-11 14:19:39.134745317 +0000
+@@ -249,7 +249,9 @@
+         )
+     endif()
+ 
+-    if (OS_IS_MAC)
++    # Aria: the macOS helper needs AppKit, which iOS and Android builds made on a Mac
++    # (also OS_IS_MAC) do not have.
++    if (OS_IS_MAC AND NOT (CMAKE_SYSTEM_NAME STREQUAL "iOS" OR ANDROID))
+         target_sources(muse_global PRIVATE
+             internal/platform/macos/macosinteractivehelper.mm
+             internal/platform/macos/macosinteractivehelper.h
+diff -ruN '--exclude=.git' ms477/src/framework/global/api/apiutils.h aria/src/framework/global/api/apiutils.h
+--- a/src/framework/global/api/apiutils.h	2026-12-11 14:19:12.063112060 +0000
++++ b/src/framework/global/api/apiutils.h	2026-12-11 14:19:39.135525151 +0000
+@@ -26,6 +26,7 @@
+ #include <vector>
+ #include <QString>
+ #include <QJSValue>
++#include <QMetaEnum>
+ 
+ #include "apitypes.h"
+ #include "iapiengine.h"
+diff -ruN '--exclude=.git' ms477/src/framework/global/api/interactiveapi.cpp aria/src/framework/global/api/interactiveapi.cpp
+--- a/src/framework/global/api/interactiveapi.cpp	2026-12-11 14:19:12.063112060 +0000
++++ b/src/framework/global/api/interactiveapi.cpp	2026-12-11 14:19:39.135525151 +0000
+@@ -22,6 +22,7 @@
+ 
+ #include "interactiveapi.h"
+ 
++#include <QMetaEnum>
+ #include <QUrl>
+ 
+ using namespace muse::api;
+diff -ruN '--exclude=.git' ms477/src/framework/global/internal/interactive.cpp aria/src/framework/global/internal/interactive.cpp
+--- a/src/framework/global/internal/interactive.cpp	2026-12-11 14:19:12.065064064 +0000
++++ b/src/framework/global/internal/interactive.cpp	2026-12-11 14:19:39.137496572 +0000
+@@ -165,8 +165,15 @@
+                                                    const ButtonDatas& buttons, int defBtn,
+                                                    const Options& options, const std::string& dialogTitle)
+ {
++    const auto interactiveProvider = provider();
++    if (!interactiveProvider) {
++        // The render core registers IInteractive without a UI module. A missing
++        // dialog must never imply consent to a destructive operation.
++        LOGW() << "Cannot show " << type << " without an interactive provider: " << contentTitle;
++        return IInteractive::Result((int)IInteractive::Button::Cancel);
++    }
+     UriQuery q = makeQuery(type, contentTitle, text, buttons, defBtn, options, dialogTitle);
+-    RetVal<Val> rv = provider()->openSync(q);
++    RetVal<Val> rv = interactiveProvider->openSync(q);
+ 
+     if (rv.ret) {
+         return makeResult(rv.val);
+@@ -241,7 +248,7 @@
+     provider()->openAsync(uri, params);
+ }
+ 
+-#ifdef Q_OS_LINUX
++#if defined(Q_OS_LINUX) || defined(Q_OS_IOS)
+ // see QQuickLabsPlatformFileDialog::FileMode
+ enum class FileDialogMode {
+     OpenFile = 0,
+@@ -275,7 +282,7 @@
+ 
+ #endif
+ 
+-#ifndef Q_OS_LINUX
++#if !defined(Q_OS_LINUX) && !defined(Q_OS_IOS) // Aria: iOS builds have no QtWidgets file dialogs
+ static QString filterToString(const std::vector<std::string>& filter)
+ {
+     QStringList result;
+@@ -291,7 +298,7 @@
+ async::Promise<io::path_t> Interactive::selectOpeningFile(const std::string& title, const io::path_t& dir,
+                                                           const std::vector<std::string>& filter)
+ {
+-#ifndef Q_OS_LINUX
++#if !defined(Q_OS_LINUX) && !defined(Q_OS_IOS) // Aria: iOS builds have no QtWidgets file dialogs
+     return async::make_promise<io::path_t>([title, dir, filter](auto resolve, auto reject) {
+         QFileDialog* dlg = new QFileDialog(nullptr, QString::fromStdString(title), dir.toQString(), filterToString(filter));
+ 
+@@ -338,7 +345,7 @@
+ io::path_t Interactive::selectOpeningFileSync(const std::string& title, const io::path_t& dir, const std::vector<std::string>& filter,
+                                               const int options)
+ {
+-#ifndef Q_OS_LINUX
++#if !defined(Q_OS_LINUX) && !defined(Q_OS_IOS) // Aria: iOS builds have no QtWidgets file dialogs
+     const QFileDialog::Options qoptions = QFileDialog::Options::fromInt(options);
+     QString result = QFileDialog::getOpenFileName(nullptr, QString::fromStdString(title), dir.toQString(), filterToString(
+                                                       filter), nullptr, qoptions);
+@@ -358,7 +365,7 @@
+ io::paths_t Interactive::selectOpeningFilesSync(const std::string& title, const io::path_t& dir, const std::vector<std::string>& filter,
+                                                 const int options)
+ {
+-#ifndef Q_OS_LINUX
++#if !defined(Q_OS_LINUX) && !defined(Q_OS_IOS) // Aria: iOS builds have no QtWidgets file dialogs
+     const QFileDialog::Options qoptions = QFileDialog::Options::fromInt(options);
+     const QStringList result = QFileDialog::getOpenFileNames(nullptr, QString::fromStdString(title), dir.toQString(),
+                                                              filterToString(filter), nullptr, qoptions);
+@@ -393,7 +400,7 @@
+ io::path_t Interactive::selectSavingFileSync(const std::string& title, const io::path_t& dir, const std::vector<std::string>& filter,
+                                              bool confirmOverwrite)
+ {
+-#ifndef Q_OS_LINUX
++#if !defined(Q_OS_LINUX) && !defined(Q_OS_IOS) // Aria: iOS builds have no QtWidgets file dialogs
+     QFileDialog::Options options;
+     options.setFlag(QFileDialog::DontConfirmOverwrite, !confirmOverwrite);
+     QString result = QFileDialog::getSaveFileName(nullptr, QString::fromStdString(title), dir.toQString(), filterToString(
+@@ -415,7 +422,7 @@
+ 
+ io::path_t Interactive::selectDirectory(const std::string& title, const io::path_t& dir)
+ {
+-#ifndef Q_OS_LINUX
++#if !defined(Q_OS_LINUX) && !defined(Q_OS_IOS) // Aria: iOS builds have no QtWidgets file dialogs
+     QString result = QFileDialog::getExistingDirectory(nullptr, QString::fromStdString(title), dir.toQString());
+     return result;
+ #else
+diff -ruN '--exclude=.git' ms477/src/framework/global/io/internal/filesystem.h aria/src/framework/global/io/internal/filesystem.h
+--- a/src/framework/global/io/internal/filesystem.h	2026-12-11 14:19:12.066927611 +0000
++++ b/src/framework/global/io/internal/filesystem.h	2026-12-11 14:19:39.139263690 +0000
+@@ -26,9 +26,9 @@
+ #include <memory>
+ #include <mutex>
+ 
+-#include "../ifilesystem.h"
++#include <QFile>
+ 
+-class QFile;
++#include "../ifilesystem.h"
+ 
+ namespace muse::io {
+ class FileSystem : public IFileSystem
+diff -ruN '--exclude=.git' ms477/src/importexport/musicxml/internal/import/importmusicxmlpass2.cpp aria/src/importexport/musicxml/internal/import/importmusicxmlpass2.cpp
+--- a/src/importexport/musicxml/internal/import/importmusicxmlpass2.cpp	2026-12-11 14:19:12.268203957 +0000
++++ b/src/importexport/musicxml/internal/import/importmusicxmlpass2.cpp	2026-12-11 14:19:39.346174389 +0000
+@@ -2352,7 +2352,9 @@
+     // Find ties between different voices which may have been missed
+     for (Note* startNote : m_unendedTieNotes) {
+         Tie* unendedTie = startNote->tieFor();
+-        if (!unendedTie) {
++        // A repeated cleanup entry may already have replaced this note's unfinished tie
++        // with laissez vibrer. It has no end note and must never acquire a tieBack link.
++        if (!unendedTie || unendedTie->isLaissezVib()) {
+             continue;
+         }
+         const Chord* startChord = startNote->chord();
+@@ -4650,26 +4652,27 @@
+ void MusicXmlParserDirection::handleRepeats(Measure* measure, const Fraction tick, bool& measureHasCoda,
+                                             SegnoStack& segnos, DelayedDirectionsList& delayedDirections)
+ {
+-    if (!configuration()->inferTextType()) {
+-        return;
+-    }
+     // Try to recognize the various repeats
++    // The explicit repeat attributes of the <sound> element are always honoured;
++    // only the purely text-based fallback depends on the inferTextType preference
+     String repeat;
+     const String plainWords = MScoreTextToMusicXml::toPlainText(m_wordsText.toLower().simplified());
++    const String wordsRepeat = matchRepeat(plainWords);
+     if (!m_sndCoda.empty()) {
+         repeat = u"coda";
+     } else if (!m_sndDacapo.empty()) {
+-        repeat = u"daCapo";
++        // the accompanying words may refine the jump type (e.g. "D.C. al Fine")
++        repeat = wordsRepeat.startsWith(u"daCapo") ? wordsRepeat : u"daCapo";
+     } else if (!m_sndDalsegno.empty()) {
+-        repeat = u"dalSegno";
++        repeat = wordsRepeat.startsWith(u"dalSegno") ? wordsRepeat : u"dalSegno";
+     } else if (!m_sndFine.empty()) {
+         repeat = u"fine";
+     } else if (!m_sndSegno.empty()) {
+         repeat = u"segno";
+     } else if (!m_sndToCoda.empty()) {
+         repeat = u"toCoda";
+-    } else {
+-        repeat = matchRepeat(plainWords);
++    } else if (configuration()->inferTextType()) {
++        repeat = wordsRepeat;
+     }
+     // Check if repeat number has become detached
+     if (repeat == u"coda" || repeat == u"segno") {
+diff -ruN '--exclude=.git' ms477/buildscripts/cmake/SetupBuildEnvironment.cmake aria/buildscripts/cmake/SetupBuildEnvironment.cmake
+--- a/buildscripts/cmake/SetupBuildEnvironment.cmake	2026-12-11 14:19:10.731460855 +0000
++++ b/buildscripts/cmake/SetupBuildEnvironment.cmake	2026-12-11 14:19:37.739598380 +0000
+@@ -62,10 +62,10 @@
+ endif()
+ 
+ # Mac-specific
+-if(OS_IS_MAC)
++if(OS_IS_MAC AND NOT (CMAKE_SYSTEM_NAME STREQUAL "iOS" OR ANDROID))
+     set(MACOSX_DEPLOYMENT_TARGET 10.15.4)
+     set(CMAKE_OSX_DEPLOYMENT_TARGET 10.15.4)
+-endif(OS_IS_MAC)
++endif()
+ 
+ # MSVC-specific
+ if(CC_IS_MSVC)
