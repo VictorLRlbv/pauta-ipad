@@ -20,21 +20,21 @@ enum PaletteCategory: String, CaseIterable, Identifiable {
         switch self {
         case .figures:
             return [
-                PaletteItem(id: "d1", text: "𝅝", name: "Semibreve") { $0.setDuration(1) },
-                PaletteItem(id: "d2", text: "𝅗𝅥", name: "Mínima") { $0.setDuration(2) },
-                PaletteItem(id: "d4", text: "♩", name: "Semínima") { $0.setDuration(4) },
-                PaletteItem(id: "d8", text: "♪", name: "Colcheia") { $0.setDuration(8) },
-                PaletteItem(id: "d16", text: "𝅘𝅥𝅯", name: "Semicolcheia") { $0.setDuration(16) },
+                PaletteItem(id: "d1", glyph: 1, name: "Semibreve") { $0.setDuration(1) },
+                PaletteItem(id: "d2", glyph: 2, name: "Mínima") { $0.setDuration(2) },
+                PaletteItem(id: "d4", glyph: 4, name: "Semínima") { $0.setDuration(4) },
+                PaletteItem(id: "d8", glyph: 8, name: "Colcheia") { $0.setDuration(8) },
+                PaletteItem(id: "d16", glyph: 16, name: "Semicolcheia") { $0.setDuration(16) },
                 PaletteItem(id: "dot", text: "•", name: "Ponto de aumento") { $0.toggleDot() },
-                PaletteItem(id: "rest", text: "𝄽", name: "Pausa") { $0.toggleRest() },
+                PaletteItem(id: "rest", glyph: 0, name: "Pausa") { $0.toggleRest() },
             ]
         case .accidentals:
             return [
                 PaletteItem(id: "sharp", text: "♯", name: "Sustenido") { $0.accidental(1) },
                 PaletteItem(id: "flat", text: "♭", name: "Bemol") { $0.accidental(2) },
                 PaletteItem(id: "natural", text: "♮", name: "Bequadro") { $0.accidental(0) },
-                PaletteItem(id: "dsharp", text: "𝄪", name: "Dobrado sustenido") { $0.accidental(3) },
-                PaletteItem(id: "dflat", text: "𝄫", name: "Dobrado bemol") { $0.accidental(4) },
+                PaletteItem(id: "dsharp", text: "×", name: "Dobrado sustenido") { $0.accidental(3) },
+                PaletteItem(id: "dflat", text: "♭♭", name: "Dobrado bemol") { $0.accidental(4) },
             ]
         case .lines:
             return [
@@ -55,7 +55,7 @@ enum PaletteCategory: String, CaseIterable, Identifiable {
                 PaletteItem(id: "accent", text: ">", name: "Acento") { $0.expression("accent") },
                 PaletteItem(id: "tenuto", text: "–", name: "Tenuto") { $0.expression("tenuto") },
                 PaletteItem(id: "marcato", text: "^", name: "Marcato") { $0.expression("marcato") },
-                PaletteItem(id: "fermata", text: "𝄐", name: "Fermata") { $0.expression("fermata") },
+                PaletteItem(id: "fermata", text: "◠", name: "Fermata") { $0.expression("fermata") },
             ]
         case .edit:
             return [
@@ -85,6 +85,56 @@ struct PaletteItem: Identifiable {
     init(id: String, systemImage: String, name: String, action: @escaping @MainActor (ScoreStore) -> Void) {
         self.id = id; self.systemImage = systemImage; self.name = name; self.action = action
     }
+
+    /// Figura desenhada (1, 2, 4, 8, 16; 0 = pausa de semínima).
+    var glyph: Int?
+    init(id: String, glyph: Int, name: String, action: @escaping @MainActor (ScoreStore) -> Void) {
+        self.id = id; self.glyph = glyph; self.name = name; self.action = action
+    }
+}
+
+/// Figuras musicais desenhadas com traços: as fontes do iPad não têm todos os símbolos.
+struct NoteGlyph: View {
+    var code: Int
+    var body: some View {
+        Canvas { ctx, size in
+            let s = min(size.width, size.height)
+            let ink = GraphicsContext.Shading.color(.primary)
+            if code == 0 {
+                // Pausa de semínima: zigue-zague.
+                var p = Path()
+                let pts: [(CGFloat, CGFloat)] = [(0.42, 0.12), (0.62, 0.34), (0.44, 0.52), (0.62, 0.7), (0.46, 0.68), (0.56, 0.9)]
+                p.move(to: CGPoint(x: pts[0].0 * s, y: pts[0].1 * s))
+                for q in pts.dropFirst() { p.addLine(to: CGPoint(x: q.0 * s, y: q.1 * s)) }
+                ctx.stroke(p, with: ink, style: StrokeStyle(lineWidth: s * 0.07, lineCap: .round, lineJoin: .round))
+                return
+            }
+            let head = CGRect(x: s * 0.3, y: s * 0.66, width: s * 0.3, height: s * 0.21)
+            var oval = Path(ellipseIn: head)
+            oval = oval.applying(CGAffineTransform(translationX: -head.midX, y: -head.midY)
+                .concatenating(CGAffineTransform(rotationAngle: -0.35))
+                .concatenating(CGAffineTransform(translationX: head.midX, y: head.midY)))
+            if code <= 2 {
+                ctx.stroke(oval, with: ink, lineWidth: s * 0.06)
+            } else {
+                ctx.fill(oval, with: ink)
+            }
+            guard code >= 2 else { return }
+            let x = head.maxX - s * 0.02
+            var stem = Path()
+            stem.move(to: CGPoint(x: x, y: head.midY)); stem.addLine(to: CGPoint(x: x, y: s * 0.12))
+            ctx.stroke(stem, with: ink, lineWidth: s * 0.05)
+            let flags = code >= 16 ? 2 : code >= 8 ? 1 : 0
+            for f in 0..<flags {
+                let y0 = s * (0.12 + 0.16 * CGFloat(f))
+                var fl = Path()
+                fl.move(to: CGPoint(x: x, y: y0))
+                fl.addQuadCurve(to: CGPoint(x: x + s * 0.2, y: y0 + s * 0.3), control: CGPoint(x: x + s * 0.22, y: y0 + s * 0.1))
+                ctx.stroke(fl, with: ink, lineWidth: s * 0.05)
+            }
+        }
+        .frame(width: 32, height: 32)
+    }
 }
 
 struct PaletteButton: View {
@@ -94,7 +144,9 @@ struct PaletteButton: View {
     var body: some View {
         Button { item.action(store) } label: {
             Group {
-                if let s = item.systemImage {
+                if let g = item.glyph {
+                    NoteGlyph(code: g)
+                } else if let s = item.systemImage {
                     Image(systemName: s).font(.title3)
                 } else {
                     // A fonte padrão não tem os símbolos musicais (𝅝 𝄽 𝄐…); a "Apple Symbols" tem.

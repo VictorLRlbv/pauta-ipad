@@ -40,7 +40,7 @@ final class StaffBackgroundView: UIView {
             // Área do próximo compasso.
             ctx.setFillColor(UIColor.systemGray6.cgColor)
             ctx.fill(CGRect(x: barX, y: 0, width: bounds.width - barX, height: bounds.height))
-            let label = "próximo compasso →" as NSString
+            let label = (bounds.width - barX > 150 ? "próximo compasso →" : "próximo →") as NSString
             label.draw(at: CGPoint(x: barX + 8, y: 6), withAttributes: [
                 .font: UIFont.systemFont(ofSize: 12), .foregroundColor: UIColor.secondaryLabel])
         }
