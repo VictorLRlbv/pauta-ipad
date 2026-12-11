@@ -175,7 +175,7 @@ jobs:
             PAUTA_ENGINE_ROOT="$PWD/build/engines" QT_IOS_DIR="$HOME/Qt/$QT_VERSION/ios" \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
             build 2>&1 | tee xcodebuild-device.log | grep -E "error:|warning: unable|BUILD (SUCCEEDED|FAILED)" || true
-          test -d build/dd-device/Build/Products/Release-iphoneos/Pauta.app
+          test -x build/dd-device/Build/Products/Release-iphoneos/Pauta.app/Pauta || { grep -E "error:" -A3 xcodebuild-device.log | head -80; exit 1; }
 
       - name: Empacotar .ipa
         run: |
@@ -193,7 +193,7 @@ jobs:
             PAUTA_ENGINE_ROOT="$PWD/build/engines" QT_IOS_DIR="$HOME/Qt/$QT_VERSION/ios" \
             CODE_SIGNING_ALLOWED=NO \
             build 2>&1 | tee xcodebuild-sim.log | grep -E "error:|BUILD (SUCCEEDED|FAILED)" || true
-          test -d build/dd-sim/Build/Products/Release-iphonesimulator/Pauta.app
+          test -x build/dd-sim/Build/Products/Release-iphonesimulator/Pauta.app/Pauta || { grep -E "error:" -A3 xcodebuild-sim.log | head -80; exit 1; }
 
       - name: Autoteste e capturas no simulador
         run: |

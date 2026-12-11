@@ -21,7 +21,7 @@ final class ScoreStore: ObservableObject {
     private var documentURL: URL?
     private var accessing = false
 
-    static let renderDPI = 144
+    nonisolated static let renderDPI = 144
 
     init() {
         player.onFinish = { [weak self] in self?.isPlaying = false }
@@ -154,7 +154,7 @@ final class ScoreStore: ObservableObject {
         }
     }
 
-    static var documentsURL: URL {
+    nonisolated static var documentsURL: URL {
         FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
     }
 
