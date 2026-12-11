@@ -1,0 +1,207 @@
+# Compila o motor (guardado em cache enquanto engine/ não muda), o app para iPad (.ipa sem assinatura)
+# e roda o autoteste com capturas no simulador.
+name: build
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths-ignore:
+      - "docs/**"
+      - "**.md"
+
+env:
+  QT_VERSION: "6.10.2"
+  SOUNDFONT_URL: "https://ftp.osuosl.org/pub/musescore/soundfont/MuseScore_General/MuseScore_General.sf2"
+  SAMPLE_URL: "https://raw.githubusercontent.com/musescore/MuseScore/v4.7.8/demos/Amazing_grace.mscz"
+
+jobs:
+  engine:
+    strategy:
+      fail-fast: false
+      matrix:
+        sdk: [iphoneos, iphonesimulator]
+    runs-on: macos-15-intel
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Chave do motor
+        id: key
+        run: echo "key=engine-out-${{ matrix.sdk }}-qt${QT_VERSION}-${{ hashFiles('engine/**') }}-v1" >> "$GITHUB_OUTPUT"
+
+      - name: Motor já compilado?
+        id: cached
+        uses: actions/cache/restore@v4
+        with:
+          path: out-engine
+          key: ${{ steps.key.outputs.key }}
+
+      - name: Ambiente
+        if: steps.cached.outputs.cache-hit != 'true'
+        timeout-minutes: 15
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: "1"
+          HOMEBREW_NO_INSTALL_CLEANUP: "1"
+        run: |
+          xcodebuild -version
+          sysctl -n hw.ncpu hw.memsize
+          df -h / | tail -1
+          brew install ninja ccache || true
+          python3 -m pip install --quiet --break-system-packages aqtinstall || python3 -m pip install --quiet aqtinstall
+
+      - name: Cache do Qt
+        if: steps.cached.outputs.cache-hit != 'true'
+        id: qtcache
+        uses: actions/cache@v4
+        with:
+          path: ~/Qt
+          key: qt-${{ env.QT_VERSION }}-macos-ios-v1
+
+      - name: Instalar Qt
+        if: steps.cached.outputs.cache-hit != 'true' && steps.qtcache.outputs.cache-hit != 'true'
+        run: |
+          python3 -m aqt install-qt mac desktop "$QT_VERSION" clang_64 -O "$HOME/Qt"
+          python3 -m aqt install-qt mac ios "$QT_VERSION" ios -O "$HOME/Qt"
+
+      - name: Cache de compilação (ccache)
+        if: steps.cached.outputs.cache-hit != 'true'
+        uses: actions/cache@v4
+        with:
+          path: ~/Library/Caches/ccache
+          key: ccache-${{ matrix.sdk }}-${{ hashFiles('engine/**') }}
+          restore-keys: ccache-${{ matrix.sdk }}-
+
+      - name: Compilar motor
+        if: steps.cached.outputs.cache-hit != 'true'
+        env:
+          CCACHE_DIR: /Users/runner/Library/Caches/ccache
+          CCACHE_MAXSIZE: 3G
+        run: |
+          export QT_HOST_DIR="$HOME/Qt/$QT_VERSION/macos" QT_IOS_DIR="$HOME/Qt/$QT_VERSION/ios"
+          chmod +x engine/build-engine.sh
+          set -o pipefail
+          time engine/build-engine.sh "${{ matrix.sdk }}" 2>&1 | tee build-engine.log
+          ccache -s || true
+          mkdir -p out-engine
+          B="build/engine-${{ matrix.sdk }}"
+          (cd "$B" && find . \( -name '*.a' -o -name 'MuseScoreRenderCore.framework' \) -print | tar -cf - -T - ) | tar -xf - -C out-engine
+          du -sh out-engine
+
+      - name: Log da falha
+        if: failure()
+        run: grep -nE "error:|Error |FAILED" build-engine.log | head -80 || true
+
+      - name: Guardar motor compilado
+        if: steps.cached.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: out-engine
+          key: ${{ steps.key.outputs.key }}
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: engine-${{ matrix.sdk }}
+          path: out-engine/
+          retention-days: 7
+
+  app:
+    needs: engine
+    runs-on: macos-15-intel
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Cache do Qt
+        id: qtcache
+        uses: actions/cache@v4
+        with:
+          path: ~/Qt
+          key: qt-${{ env.QT_VERSION }}-macos-ios-v1
+
+      - name: Instalar Qt
+        if: steps.qtcache.outputs.cache-hit != 'true'
+        run: |
+          python3 -m pip install --quiet --break-system-packages aqtinstall || python3 -m pip install --quiet aqtinstall
+          python3 -m aqt install-qt mac desktop "$QT_VERSION" clang_64 -O "$HOME/Qt"
+          python3 -m aqt install-qt mac ios "$QT_VERSION" ios -O "$HOME/Qt"
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: engine-iphoneos
+          path: build/engines/engine-iphoneos
+      - uses: actions/download-artifact@v4
+        with:
+          name: engine-iphonesimulator
+          path: build/engines/engine-iphonesimulator
+
+      - name: Cache do banco de sons
+        id: sfcache
+        uses: actions/cache@v4
+        with:
+          path: soundfont
+          key: soundfont-musescore-general-v1
+
+      - name: Recursos (banco de sons e exemplo)
+        run: |
+          mkdir -p soundfont app/Resources
+          [ -f soundfont/SoundFont.sf2 ] || curl -fsSL "$SOUNDFONT_URL" -o soundfont/SoundFont.sf2
+          cp soundfont/SoundFont.sf2 app/Resources/SoundFont.sf2
+          curl -fsSL "$SAMPLE_URL" -o app/Resources/Exemplo.mscz
+          ls -la app/Resources
+
+      - name: Gerar projeto Xcode
+        timeout-minutes: 15
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: "1"
+        run: |
+          brew install xcodegen
+          cd app && xcodegen generate
+
+      - name: Compilar para iPad (aparelho)
+        run: |
+          set -o pipefail
+          xcodebuild -project app/Pauta.xcodeproj -scheme Pauta -configuration Release \
+            -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build/dd-device \
+            ARCHS=arm64 ONLY_ACTIVE_ARCH=NO \
+            PAUTA_ENGINE_ROOT="$PWD/build/engines" QT_IOS_DIR="$HOME/Qt/$QT_VERSION/ios" \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            build 2>&1 | tee xcodebuild-device.log | grep -E "error:|warning: unable|BUILD (SUCCEEDED|FAILED)" || true
+          test -d build/dd-device/Build/Products/Release-iphoneos/Pauta.app
+
+      - name: Empacotar .ipa
+        run: |
+          mkdir -p out/Payload
+          cp -R build/dd-device/Build/Products/Release-iphoneos/Pauta.app out/Payload/
+          (cd out && zip -qry Pauta.ipa Payload && rm -rf Payload)
+          ls -la out
+
+      - name: Compilar para o simulador
+        run: |
+          set -o pipefail
+          xcodebuild -project app/Pauta.xcodeproj -scheme Pauta -configuration Release \
+            -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath build/dd-sim \
+            ARCHS=x86_64 ONLY_ACTIVE_ARCH=NO \
+            PAUTA_ENGINE_ROOT="$PWD/build/engines" QT_IOS_DIR="$HOME/Qt/$QT_VERSION/ios" \
+            CODE_SIGNING_ALLOWED=NO \
+            build 2>&1 | tee xcodebuild-sim.log | grep -E "error:|BUILD (SUCCEEDED|FAILED)" || true
+          test -d build/dd-sim/Build/Products/Release-iphonesimulator/Pauta.app
+
+      - name: Autoteste e capturas no simulador
+        run: |
+          chmod +x tools/sim-test.sh
+          tools/sim-test.sh build/dd-sim/Build/Products/Release-iphonesimulator/Pauta.app out/simulador
+
+      - name: Logs
+        if: always()
+        run: |
+          mkdir -p out
+          cp xcodebuild-*.log out/ 2>/dev/null || true
+          grep -hE "error:" xcodebuild-*.log | head -60 || true
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pauta-app
+          path: out/
+          retention-days: 30

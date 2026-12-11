@@ -1,0 +1,17 @@
+// Ligação do app com o motor do MuseScore e o Qt estático.
+// PAUTA_ENGINE_ROOT e QT_IOS_DIR são passados pelo xcodebuild (veja .github/workflows/app.yml).
+
+ENGINE_DIR[sdk=iphoneos*] = $(PAUTA_ENGINE_ROOT)/engine-iphoneos
+ENGINE_DIR[sdk=iphonesimulator*] = $(PAUTA_ENGINE_ROOT)/engine-iphonesimulator
+
+FRAMEWORK_SEARCH_PATHS = $(inherited) $(ENGINE_DIR) $(QT_IOS_DIR)/lib
+HEADER_SEARCH_PATHS = $(inherited) $(SRCROOT)/../engine/bridge
+GCC_PREPROCESSOR_DEFINITIONS = $(inherited) MUSEREADER_USE_SCORE_RENDER_CORE=1
+CLANG_CXX_LANGUAGE_STANDARD = c++17
+SWIFT_OBJC_BRIDGING_HEADER = Pauta/Bridge/MuseReaderiOS-Bridging-Header.h
+ENABLE_BITCODE = NO
+DEAD_CODE_STRIPPING = YES
+
+QT_LIB_SUFFIX =
+
+OTHER_LDFLAGS = $(inherited) -lz -lm -framework MuseScoreRenderCore -Wl,-force_load,$(ENGINE_DIR)/global/libmuse_global.a -Wl,-force_load,$(ENGINE_DIR)/draw/libmuse_draw.a -Wl,-force_load,$(ENGINE_DIR)/engraving/libengraving.a -Wl,-force_load,$(ENGINE_DIR)/musicxml/libiex_musicxml.a $(QT_IOS_DIR)/lib/QtCore.framework/QtCore $(QT_IOS_DIR)/lib/QtGui.framework/QtGui $(QT_IOS_DIR)/lib/QtSvg.framework/QtSvg $(QT_IOS_DIR)/lib/QtQml.framework/QtQml $(QT_IOS_DIR)/lib/QtNetwork.framework/QtNetwork $(QT_IOS_DIR)/plugins/platforms/libqios.a $(QT_IOS_DIR)/plugins/imageformats/libqjpeg.a $(QT_IOS_DIR)/plugins/networkinformation/libqapplenetworkinformation.a $(QT_IOS_DIR)/plugins/tls/libqsecuretransportbackend.a $(QT_IOS_DIR)/lib/libQt6BundledHarfbuzz.a $(QT_IOS_DIR)/lib/libQt6BundledFreetype.a $(QT_IOS_DIR)/lib/libQt6BundledLibpng.a $(QT_IOS_DIR)/lib/libQt6BundledLibjpeg.a $(QT_IOS_DIR)/lib/libQt6BundledPcre2.a -framework UIKit -framework Foundation -framework CoreFoundation -framework CoreGraphics -framework QuartzCore -framework Metal -framework OpenGLES -framework ImageIO -framework Photos -framework CFNetwork -framework Network -framework Security -framework CoreText -framework Accelerate -framework IOKit -framework UniformTypeIdentifiers -framework MobileCoreServices -framework AudioToolbox -framework AVFoundation

@@ -14,6 +14,12 @@ Vai para a raiz do repositório quando ele for criado (etapa 1).
 | 7 | 2026-12-10 | **HOMUS: não versionar os dados nem modelos treinados com ele** no repositório público; ficam só no aparelho do usuário. | HOMUS não declara licença (= todos os direitos reservados). Uso pessoal é ok. |
 | 8 | 2026-12-10 | **Reconhecimento aprende com a letra do usuário** (poucos exemplos por símbolo), com HOMUS como ponto de partida; símbolos de tamanho variável (ligaduras, barras, crescendo) por geometria. | No artigo do HOMUS: ~7% de erro com 3 exemplos do próprio autor vs ~15% com outras pessoas. |
 
+| 9 | 2026-12-11 | **Motor = MuseScore v4.7.8 oficial + patch do Aria** (`engine/patches/0001-aria-engine-fixes.patch`, 45 arquivos: correções de travamento e ajustes de iOS), gerado pelo workflow `engine-patch` a partir do Aria `da1bb69`. Aplica no 4.7.8 sem conflito. | Reaproveita correções testadas pelo Aria sem perder a base oficial. |
+| 10 | 2026-12-11 | **Qt 6.10.2** (mesmo do CI oficial do MuseScore 4.7.8), instalado por aqtinstall na nuvem. | Versão suportada oficialmente pelo 4.7.8. |
+| 11 | 2026-12-11 | **Máquinas Intel do GitHub (`macos-15-intel`)** para compilar e testar. | As bibliotecas do Qt para simulador são x86_64; Intel evita Rosetta e tem mais memória (14 GB). Imagens Intel acabam no 2º semestre de 2027: rever até lá. |
+| 12 | 2026-12-11 | **Banco de sons: MuseScore_General.sf2** (MIT), baixado na compilação. | O caminho de áudio do Aria só aceita .sf2. Deixa o app grande (~250 MB); otimizar depois. |
+| 13 | 2026-12-11 | **Identificador do app:** `io.github.victorlrlbv.pauta`. | Necessário para instalar; não depende de conta paga. |
+
 ## Fatos verificados (etapa 0)
 - Tag `v4.7.8` existe no repositório oficial (commit f40e0764) e é a estável mais recente.
 - MuseScore 4.7.8 exige Qt 6.8–6.10 (CI oficial usa 6.10.2). Qt 6.10 suporta iOS/iPadOS 17+.
