@@ -47,8 +47,15 @@ jobs:
           xcodebuild -version
           sysctl -n hw.ncpu hw.memsize
           df -h / | tail -1
-          brew install ninja ccache || true
-          python3 -m pip install --quiet --break-system-packages aqtinstall || python3 -m pip install --quiet aqtinstall
+          # Homebrew não tem mais pacotes prontos para Mac Intel: usa binários prontos.
+          python3 -m pip install --quiet --break-system-packages aqtinstall ninja || python3 -m pip install --quiet aqtinstall ninja
+          echo "$(python3 -m site --user-base)/bin" >> "$GITHUB_PATH"
+          mkdir -p "$HOME/bin"
+          ( curl -fsSL https://github.com/ccache/ccache/releases/download/v4.11.3/ccache-4.11.3-darwin.tar.gz -o /tmp/ccache.tgz \
+            && tar -xzf /tmp/ccache.tgz -C /tmp && cp /tmp/ccache-4.11.3-darwin/ccache "$HOME/bin/" ) || echo "ccache indisponível; seguindo sem"
+          echo "$HOME/bin" >> "$GITHUB_PATH"
+          export PATH="$HOME/bin:$(python3 -m site --user-base)/bin:$PATH"
+          which ninja ccache || true
 
       - name: Cache do Qt
         if: steps.cached.outputs.cache-hit != 'true'
@@ -155,8 +162,9 @@ jobs:
         env:
           HOMEBREW_NO_AUTO_UPDATE: "1"
         run: |
-          brew install xcodegen
-          cd app && xcodegen generate
+          curl -fsSL https://github.com/yonaskolb/XcodeGen/releases/download/2.44.1/xcodegen.zip -o /tmp/xcodegen.zip
+          unzip -q -o /tmp/xcodegen.zip -d /tmp/xg
+          cd app && /tmp/xg/xcodegen/bin/xcodegen generate
 
       - name: Compilar para iPad (aparelho)
         run: |
