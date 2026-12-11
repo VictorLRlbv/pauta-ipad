@@ -28,10 +28,16 @@ print(found[-1]["identifier"] if found else "")' "$1" "$RUNTIME"
 shoot() {  # udid nome-do-arranjo args...
   local udid="$1" name="$2"; shift 2
   xcrun simctl terminate "$udid" "$BUNDLE_ID" >/dev/null 2>&1 || true
-  xcrun simctl launch "$udid" "$BUNDLE_ID" -openSample -layout "$name" "$@" >/dev/null
-  sleep 20
-  xcrun simctl io "$udid" screenshot "$OUT/$name.png" >/dev/null 2>&1 || echo "sem captura $name"
   local container; container="$(xcrun simctl get_app_container "$udid" "$BUNDLE_ID" data)"
+  rm -f "$container/Documents/layout-$name.json"
+  xcrun simctl launch "$udid" "$BUNDLE_ID" -openSample -layout "$name" "$@" >/dev/null
+  # Espera a partitura abrir (a medição só é gravada com ela na tela), até 60 s.
+  for i in $(seq 1 30); do
+    [ -f "$container/Documents/layout-$name.json" ] && break
+    sleep 2
+  done
+  sleep 4
+  xcrun simctl io "$udid" screenshot "$OUT/$name.png" >/dev/null 2>&1 || echo "sem captura $name"
   cp "$container/Documents/layout-$name.json" "$OUT/" 2>/dev/null || echo "{\"nome\":\"$name\",\"problemas\":[\"sem medição\"]}" > "$OUT/layout-$name.json"
 }
 

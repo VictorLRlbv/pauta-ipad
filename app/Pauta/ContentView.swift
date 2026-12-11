@@ -123,7 +123,7 @@ final class LayoutProbe {
     var name: String?
 
     func record(layout: LayoutMetrics, fraction: Double, store: ScoreStore) {
-        guard let name else { return }
+        guard let name, !store.pages.isEmpty else { return }
         let size = layout.size
         let pranchetaH = layout.pranchetaHeight(fraction: fraction, open: store.pranchetaOpen)
         let scoreH = size.height - pranchetaH - layout.paletteHeight - (layout.topBarHeight + 20)

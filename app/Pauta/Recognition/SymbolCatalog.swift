@@ -85,12 +85,22 @@ enum BuiltinTemplates {
         add(.sharp, [sv1, sv2, sh1, sh2])
         add(.sharp, [sh1, sh2, sv1, sv2])
         add(.sharp, [sv1, sh1, sv2, sh2])
+        // Sustenido estreito (o jeito mais comum à mão: bem mais alto que largo).
+        let nv1 = line(0.4, 0.0, 0.38, 1.0), nv2 = line(0.6, -0.05, 0.58, 0.95)
+        let nh1 = line(0.22, 0.4, 0.78, 0.32), nh2 = line(0.22, 0.68, 0.78, 0.6)
+        add(.sharp, [nv1, nv2, nh1, nh2])
+        add(.sharp, [nh1, nh2, nv1, nv2])
 
         // Bemol: haste e barriga; num traço só ou em dois.
         let fStem = line(0.2, 0.0, 0.2, 1.0)
         let fBelly = polyline([(0.2, 0.62), (0.45, 0.52), (0.68, 0.56), (0.72, 0.68), (0.55, 0.85), (0.2, 1.0)])
         add(.flat, [fStem, fBelly])
         add(.flat, [fStem + fBelly])
+        // Bemol estreito.
+        let nStem = line(0.35, 0.0, 0.35, 1.0)
+        let nBelly = polyline([(0.35, 0.65), (0.5, 0.58), (0.64, 0.62), (0.66, 0.72), (0.55, 0.87), (0.35, 1.0)])
+        add(.flat, [nStem, nBelly])
+        add(.flat, [nStem + nBelly])
 
         // Bequadro: dois "L" (ou num traço só).
         let n1 = polyline([(0.25, 0.0), (0.25, 0.72), (0.78, 0.6)])

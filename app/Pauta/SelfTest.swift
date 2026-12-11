@@ -259,10 +259,11 @@ enum Synthetic {
         list.append(Case(name: "acorde de três notas", strokes: [filledHead(c0), filledHead(CGPoint(x: c0.x, y: mid - 1)),
                                                                  filledHead(CGPoint(x: c0.x, y: mid - 2)), stemUp(c0, length: 5.3)]) { r in
             r.events.count == 1 && r.events[0].heads.count == 3 })
-        let sharp = template(.sharp, at: CGPoint(x: c0.x - 2.1, y: mid - 1.3), width: 1.0, height: 2.6)
+        // Acidentes com a proporção dos modelos (escala igual na largura e na altura).
+        let sharp = template(.sharp, at: CGPoint(x: c0.x - 0.6 - 0.4 - 0.9 * 2.8, y: mid - 1.4), width: 2.8, height: 2.8)
         list.append(Case(name: "semínima com sustenido", strokes: sharp + [filledHead(c0), stemUp(c0)]) { r in
             r.events.count == 1 && r.events[0].heads.first?.accidental == .sharp })
-        let flat = template(.flat, at: CGPoint(x: c0.x - 1.7, y: mid - 2.0), width: 0.9, height: 2.4)
+        let flat = template(.flat, at: CGPoint(x: c0.x - 0.6 - 0.4 - 0.72 * 2.4, y: mid - 1.9), width: 2.4, height: 2.4)
         list.append(Case(name: "semínima com bemol", strokes: flat + [filledHead(c0), stemUp(c0)]) { r in
             r.events.count == 1 && r.events[0].heads.first?.accidental == .flat })
         list.append(Case(name: "pausa de semínima", strokes: template(.rest4, at: CGPoint(x: 6, y: 4.5), width: 1.2, height: 3)) { r in
