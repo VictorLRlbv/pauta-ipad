@@ -32,6 +32,8 @@ struct ContentView: View {
             .onAppear { LayoutProbe.shared.record(layout: layout, fraction: pranchetaFraction, store: store) }
             .onChange(of: geo.size) { _, _ in LayoutProbe.shared.record(layout: LayoutMetrics(size: geo.size), fraction: pranchetaFraction, store: store) }
             .onChange(of: store.pagesGeneration) { _, _ in LayoutProbe.shared.record(layout: LayoutMetrics(size: geo.size), fraction: pranchetaFraction, store: store) }
+            .onChange(of: store.regions) { _, _ in LayoutProbe.shared.record(layout: LayoutMetrics(size: geo.size), fraction: pranchetaFraction, store: store) }
+            .onChange(of: store.pranchetaOpen) { _, _ in LayoutProbe.shared.record(layout: LayoutMetrics(size: geo.size), fraction: pranchetaFraction, store: store) }
         }
         .fileImporter(isPresented: $importing, allowedContentTypes: ScoreStore.scoreTypes) { result in
             if case .success(let url) = result { store.open(url: url) }

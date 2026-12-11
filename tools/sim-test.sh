@@ -16,19 +16,20 @@ rs.sort(key=lambda r:[int(x) for x in r["version"].split(".")])
 print(rs[-1]["identifier"])')"
 echo "Runtime: $RUNTIME"
 
-pick_device() {  # escolhe o tipo de aparelho mais novo que contém o texto
-  xcrun simctl list devicetypes -j | python3 -c '
+pick_device() {  # escolhe, entre os aparelhos aceitos pelo sistema instalado, o mais novo com esse nome
+  xcrun simctl list runtimes -j | python3 -c '
 import json,sys
-want=sys.argv[1].lower()
-found=[d for d in json.load(sys.stdin)["devicetypes"] if want in d["name"].lower()]
-print(found[-1]["identifier"] if found else "")' "$1"
+want=sys.argv[1].lower(); rt=sys.argv[2]
+runtime=[r for r in json.load(sys.stdin)["runtimes"] if r["identifier"]==rt][0]
+found=[d for d in runtime.get("supportedDeviceTypes",[]) if want in d["name"].lower()]
+print(found[-1]["identifier"] if found else "")' "$1" "$RUNTIME"
 }
 
 shoot() {  # udid nome-do-arranjo args...
   local udid="$1" name="$2"; shift 2
   xcrun simctl terminate "$udid" "$BUNDLE_ID" >/dev/null 2>&1 || true
   xcrun simctl launch "$udid" "$BUNDLE_ID" -openSample -layout "$name" "$@" >/dev/null
-  sleep 16
+  sleep 20
   xcrun simctl io "$udid" screenshot "$OUT/$name.png" >/dev/null 2>&1 || echo "sem captura $name"
   local container; container="$(xcrun simctl get_app_container "$udid" "$BUNDLE_ID" data)"
   cp "$container/Documents/layout-$name.json" "$OUT/" 2>/dev/null || echo "{\"nome\":\"$name\",\"problemas\":[\"sem medição\"]}" > "$OUT/layout-$name.json"

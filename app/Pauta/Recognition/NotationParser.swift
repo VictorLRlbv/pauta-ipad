@@ -231,7 +231,8 @@ struct NotationParser {
         // Bloco cheio largo e baixo: pausa de semibreve/mínima.
         if p.density > 2.4 && w >= 0.7 && w <= 2.4 && h >= 0.2 && h <= 0.95 && w > h * 1.7 { return .block }
         // Cabeça cheia (rabisco denso) ou vazada (laço fechado).
-        if p.density > 2.4 && max(w, h) <= 2.4 && min(w, h) >= 0.3 { return .head }
+        // Cabeça cheia vai e volta na horizontal; letras como "m" e "z" avançam sempre para o mesmo lado.
+        if p.density > 2.4 && max(w, h) <= 2.4 && min(w, h) >= 0.3 && (p.reversalsX >= 2 || p.closed) { return .head }
         if p.closed && w >= 0.45 && w <= 2.8 && h >= 0.35 && h <= 2.3 { return .head }
         if w > 1.2 && h < w * 0.65 && p.reversalsX == 0 && p.sagitta > 0.18 && p.straightness > 0.55 { return .arc }
         if !p.closed && h >= 0.6 && h <= 3.6 && w >= 0.2 && w <= 2.3 { return .flagLike }
@@ -418,18 +419,20 @@ struct NotationParser {
             // Melhor divisão do grupo em símbolos, na ordem em que foram escritos (até 4 traços cada):
             // "mf" escrito colado vira "m" + "f", e um sustenido (4 traços) fica inteiro.
             let n = c.count
-            var bestScore = [CGFloat](repeating: -1, count: n + 1)
+            var bestScore = [CGFloat](repeating: -.greatestFiniteMagnitude, count: n + 1)
             var choice = [Int](repeating: 0, count: n + 1)
             var matches: [Int: [PDollar.Match]] = [:]
             bestScore[0] = 0
             for end in 1...n {
                 for len in 1...min(4, end) {
                     let start = end - len
-                    guard bestScore[start] >= 0 else { continue }
+                    guard bestScore[start] > -.greatestFiniteMagnitude else { continue }
                     let strokes = c[start..<end].map { items[$0].piece.points }
                     let ranked = recognizer.rank(strokes: Array(strokes))
                     guard let top = ranked.first else { continue }
-                    let s = bestScore[start] + top.score - 0.08
+                    // Vale pela quantidade de traços bem explicados: um sustenido inteiro (4 traços, 0,9)
+                    // ganha de quatro pedaços soltos mal reconhecidos.
+                    let s = bestScore[start] + CGFloat(len) * (top.score - 0.55)
                     if s > bestScore[end] {
                         bestScore[end] = s
                         choice[end] = len

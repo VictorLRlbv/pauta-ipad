@@ -97,8 +97,9 @@ struct PaletteButton: View {
                 if let s = item.systemImage {
                     Image(systemName: s).font(.title3)
                 } else {
+                    // A fonte padrão não tem os símbolos musicais (𝅝 𝄽 𝄐…); a "Apple Symbols" tem.
                     Text(item.text ?? "")
-                        .font(item.italic ? .title3.italic().weight(.semibold) : .title2)
+                        .font(item.italic ? .title3.italic().weight(.semibold) : .custom("Apple Symbols", size: 30))
                 }
             }
             .frame(minWidth: 44, minHeight: 44)

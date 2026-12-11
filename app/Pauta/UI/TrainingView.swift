@@ -131,6 +131,7 @@ struct TrainingView: View {
     @State private var prompt = TrainingPrompt.all[0]
     @State private var answer: String?
     @State private var lastCorrect: Bool?
+    static let templateGroups: [RecognitionGroup] = [.accidentals, .rests, .dynamics, .articulations, .tuplets]
 
     var body: some View {
         NavigationStack {
@@ -244,7 +245,7 @@ struct TrainingView: View {
                 }
             }
             Section("Acerto dos exemplos guardados (cada um reconhecido pelos outros)") {
-                ForEach(RecognitionGroup.allCases.filter { [.accidentals, .rests, .dynamics, .articulations, .tuplets].contains($0) }) { g in
+                ForEach(TrainingView.templateGroups) { g in
                     row(g.displayName, loo[g])
                 }
             }

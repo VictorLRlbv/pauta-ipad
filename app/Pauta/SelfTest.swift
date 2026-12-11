@@ -102,11 +102,15 @@ enum SelfTest {
         if store.regions.count >= 4 {
             let m = store.regions[1]
             let info = await store.engine.measureInfo(page: m.page, measure: m.rect, y: m.rect.minY + store.spaceNorm.height * 2)
-            let beats = info.map { Int($0.quarters.rounded()) } ?? 3
+            let q = info?.quarters ?? 3
+            // 4/4, 3/4… = semínimas; 6/8, 9/8… = semínimas pontuadas.
+            let dotted = abs(q - q.rounded()) > 0.01
+            let beats = dotted ? Int((q / 1.5).rounded()) : Int(q.rounded())
             record("conversão", "ler fórmula de compasso", info != nil, info.map { "\($0.numerator)/\($0.denominator), armadura \($0.key)" } ?? "")
+            store.warning = nil
 
-            // Tantas semínimas quanto o compasso pede, escritas na pauta de cima.
-            let strokes = Synthetic.quartersOnPage(measure: m.rect, count: beats, space: store.spaceNorm)
+            // Tantas notas quanto o compasso pede, escritas na pauta de cima.
+            let strokes = Synthetic.quartersOnPage(measure: m.rect, count: beats, space: store.spaceNorm, dotted: dotted)
             for s in strokes { store.addStroke(s, page: m.page) }
             let before = store.conversions.count
             await store.convertScoreMeasure(m, force: true)
@@ -127,7 +131,7 @@ enum SelfTest {
 
             // Compasso que não fecha: avisa e não converte.
             let m2 = store.regions[2]
-            let short = Synthetic.quartersOnPage(measure: m2.rect, count: max(1, beats - 1), space: store.spaceNorm)
+            let short = Synthetic.quartersOnPage(measure: m2.rect, count: max(1, beats - 1), space: store.spaceNorm, dotted: dotted)
             for s in short { store.addStroke(s, page: m2.page) }
             let before2 = store.conversions.count
             await store.convertScoreMeasure(m2, force: true)
@@ -140,7 +144,7 @@ enum SelfTest {
             let m3 = store.regions[3]
             store.currentMeasure = m3
             store.targetY = m3.rect.minY + store.spaceNorm.height * 2
-            let pStrokes = Synthetic.quartersOnPrancheta(count: beats)
+            let pStrokes = Synthetic.quartersOnPrancheta(count: beats, dotted: dotted)
             for s in pStrokes { store.addPranchetaStroke(s, measureWidth: 40) }
             let before3 = store.conversions.count
             await store.convertPrancheta(force: true)
@@ -292,24 +296,26 @@ enum Synthetic {
     }
 
     /// Semínimas na pauta de cima de um compasso da partitura (coordenadas da página).
-    @MainActor
-    static func quartersOnPage(measure: CGRect, count: Int, space: CGSize) -> [InkStroke] {
+    /// Semínimas (ou semínimas pontuadas) na pauta de cima de um compasso da partitura (coordenadas da página).
+    static func quartersOnPage(measure: CGRect, count: Int, space: CGSize, dotted: Bool = false) -> [InkStroke] {
         var out: [InkStroke] = []
+        let toPage: (CGPoint) -> CGPoint = { CGPoint(x: $0.x * space.width, y: $0.y * space.height) }
         for i in 0..<count {
             let cx = measure.minX + measure.width * (0.22 + 0.68 * CGFloat(i) / CGFloat(max(count, 1)))
             let c = CGPoint(x: cx / space.width, y: (measure.minY / space.height) + 2)
-            let toPage: (CGPoint) -> CGPoint = { CGPoint(x: $0.x * space.width, y: $0.y * space.height) }
             out.append(filledHead(c).mapped(toPage))
             out.append(stemUp(c).mapped(toPage))
+            if dotted { out.append(dot(CGPoint(x: c.x + 1.0, y: c.y - 0.5)).mapped(toPage)) }
         }
         return out
     }
 
-    static func quartersOnPrancheta(count: Int) -> [InkStroke] {
+    static func quartersOnPrancheta(count: Int, dotted: Bool = false) -> [InkStroke] {
         var out: [InkStroke] = []
         for i in 0..<count {
             let c = CGPoint(x: 6 + CGFloat(i) * 5, y: 6 - CGFloat(i) * 0.5)
             out += [filledHead(c), stemUp(c)]
+            if dotted { out.append(dot(CGPoint(x: c.x + 1.0, y: c.y - 0.5))) }
         }
         return out
     }

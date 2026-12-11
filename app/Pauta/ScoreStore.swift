@@ -306,10 +306,17 @@ final class ScoreStore: ObservableObject {
         let size = space.bounds
 
         // Toque curto com a caneta: sobre uma nota convertida mostra alternativas; senão seleciona.
+        // Perto de tinta ainda não convertida, um toque é um ponto (de aumento ou staccato).
         if size.width < 0.4 && size.height < 0.4 && stroke.endTime - stroke.startTime < 0.35 {
             if showAlternatives(at: bounds.center, page: page) { return }
-            tap(page: page, normalized: bounds.center)
-            return
+            let reach = CGSize(width: spaceNorm.width * 3, height: spaceNorm.height * 3)
+            let nearInk = (pageInk[page] ?? []).contains {
+                $0.bounds.insetBy(dx: -reach.width, dy: -reach.height).contains(bounds.center)
+            }
+            if !nearInk {
+                tap(page: page, normalized: bounds.center)
+                return
+            }
         }
         // Rabisco sobre algo: apaga. Círculo grande: seleciona.
         if Gestures.isScribble(space) {
@@ -338,7 +345,6 @@ final class ScoreStore: ObservableObject {
     /// Recebe um traço terminado na prancheta (em espaços de pauta).
     func addPranchetaStroke(_ stroke: InkStroke, measureWidth: CGFloat) {
         let b = stroke.bounds
-        if b.width < 0.3 && b.height < 0.3 && stroke.endTime - stroke.startTime < 0.25 { return }
         if Gestures.isScribble(stroke) {
             if eraseInk(touching: b, surface: .prancheta) { return }
         }
