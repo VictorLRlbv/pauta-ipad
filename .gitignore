@@ -1,0 +1,19 @@
+# Código do MuseScore baixado na compilação
+/engine/musescore/
+/build/
+/out/
+
+# Xcode / Swift
+*.xcodeproj/
+xcuserdata/
+DerivedData/
+.build/
+*.ipa
+
+# Dados de treino que não podem ser publicados
+/data/homus/
+/data/private/
+
+# Sistema
+.DS_Store
+Thumbs.db

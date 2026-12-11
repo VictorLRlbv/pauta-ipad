@@ -1,0 +1,58 @@
+# Gera o patch do motor: diferença entre o MuseScore 4.7.7 oficial e o motor do Aria
+# (que é 4.7.7 + correções). O patch é depois aplicado sobre o 4.7.8.
+# Rodado à mão (workflow_dispatch); o resultado é baixado e versionado em engine/patches/.
+name: engine-patch
+
+on:
+  workflow_dispatch:
+    inputs:
+      aria_ref:
+        description: "Commit ou branch do Aria"
+        default: "main"
+
+jobs:
+  patch:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Baixar MuseScore 4.7.7, 4.7.8 e Aria
+        run: |
+          git clone --depth 1 --branch v4.7.7 https://github.com/musescore/MuseScore.git ms477
+          git clone --depth 1 --branch v4.7.8 https://github.com/musescore/MuseScore.git ms478
+          git clone --depth 1 --branch "${{ inputs.aria_ref }}" https://github.com/hdi200/aria.git aria || \
+            (git clone https://github.com/hdi200/aria.git aria && git -C aria checkout "${{ inputs.aria_ref }}")
+          echo "ARIA_SHA=$(git -C aria rev-parse HEAD)" >> "$GITHUB_ENV"
+
+      - name: Diferença do motor (4.7.7 -> Aria)
+        run: |
+          mkdir -p out
+          set +e
+          for d in src share buildscripts thirdparty fonts CMakeLists.txt; do
+            diff -ruN --exclude=.git "ms477/$d" "aria/$d"
+          done > out/aria-engine-raw.patch
+          set -e
+          # caminhos relativos a/ b/
+          sed -E -e 's#^--- ms477/#--- a/#' -e 's#^\+\+\+ aria/#+++ b/#' out/aria-engine-raw.patch > out/aria-engine.patch
+          grep -c '^+++ ' out/aria-engine.patch || true
+          grep '^+++ ' out/aria-engine.patch | sed 's#^+++ b/##; s#\t.*##' > out/files.txt
+          wc -l out/files.txt
+
+      - name: Testar aplicação sobre o 4.7.8
+        run: |
+          cd ms478
+          patch -p1 --dry-run -f < ../out/aria-engine.patch > ../out/apply-478.log 2>&1 || true
+          grep -E 'FAILED|rejects|malformed' ../out/apply-478.log | tee ../out/conflicts.txt || true
+          echo "Aria: $ARIA_SHA" > ../out/SOURCE.txt
+
+      - name: Bridge do Aria
+        run: |
+          mkdir -p out/bridge-engine out/bridge-ios
+          cp -r aria/sandbox/engraving/. out/bridge-engine/
+          cp -r aria/MuseReaderiOS/MuseReaderiOS/Bridge/. out/bridge-ios/
+          cp aria/MuseReaderiOS/MuseReaderiOS/Services/*.swift out/bridge-ios/ || true
+          ls -la aria/MuseReaderiOS/MuseReaderiOS/Resources | head -50 > out/aria-resources.txt || true
+          du -sh out/*
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: engine-patch
+          path: out/
