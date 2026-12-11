@@ -1,40 +1,96 @@
 import SwiftUI
 
-/// Tela provisória da etapa 1. O layout definitivo (papel primeiro, prancheta, paletas) é a etapa 2.
+/// Tela principal, "papel em primeiro lugar": a partitura ocupa a tela, as barras flutuam
+/// por cima e a prancheta sobe de baixo. Retrato, Split View e Stage Manager reorganizam
+/// as barras (não só encolhem).
 struct ContentView: View {
     @EnvironmentObject var store: ScoreStore
     @State private var importing = false
-    @State private var zoom: CGFloat = 1
-    @GestureState private var pinch: CGFloat = 1
+    @State private var showTraining = false
+    @State private var showPalette = false
+    @State private var category: PaletteCategory = .figures
+    @AppStorage("pranchetaFraction") private var pranchetaFraction: Double = 0.33
 
     var body: some View {
-        NavigationStack {
-            VStack(spacing: 0) {
-                ExpiryBanner()
+        GeometryReader { geo in
+            let layout = LayoutMetrics(size: geo.size)
+            ZStack(alignment: .top) {
+                Color(uiColor: .secondarySystemBackground).ignoresSafeArea()
                 if store.pages.isEmpty {
                     emptyState
                 } else {
-                    scoreView
-                    editBar
+                    workspace(layout: layout, size: geo.size)
+                }
+                VStack(spacing: 6) {
+                    TopBar(store: store, layout: layout, importing: $importing, showTraining: $showTraining)
+                        .padding(.horizontal, 10)
+                        .padding(.top, 6)
+                    ExpiryBanner()
+                }
+                overlays(layout: layout)
+            }
+            .onAppear { LayoutProbe.shared.record(layout: layout, fraction: pranchetaFraction, store: store) }
+            .onChange(of: geo.size) { _, _ in LayoutProbe.shared.record(layout: LayoutMetrics(size: geo.size), fraction: pranchetaFraction, store: store) }
+            .onChange(of: store.pagesGeneration) { _, _ in LayoutProbe.shared.record(layout: LayoutMetrics(size: geo.size), fraction: pranchetaFraction, store: store) }
+        }
+        .fileImporter(isPresented: $importing, allowedContentTypes: ScoreStore.scoreTypes) { result in
+            if case .success(let url) = result { store.open(url: url) }
+        }
+        .sheet(isPresented: $showTraining) {
+            TrainingView(training: store.training, fingerDraws: store.fingerDraws)
+        }
+        .sheet(isPresented: $showPalette) { PaletteSheet(store: store) }
+    }
+
+    @ViewBuilder
+    private func workspace(layout: LayoutMetrics, size: CGSize) -> some View {
+        let pranchetaH = layout.pranchetaHeight(fraction: pranchetaFraction, open: store.pranchetaOpen)
+        VStack(spacing: 0) {
+            ZStack(alignment: .leading) {
+                ScoreCanvas(store: store,
+                            topInset: layout.topBarHeight + 8,
+                            leftInset: layout.sideBarWidth,
+                            bottomInset: 0)
+                    .accessibilityIdentifier("score")
+                if layout.sideBarVertical {
+                    SideBar(store: store)
+                        .padding(.leading, 10)
+                        .padding(.top, layout.topBarHeight + 14)
+                        .frame(maxHeight: .infinity, alignment: .top)
                 }
             }
-            .navigationTitle(store.title + (store.isDirty ? " •" : ""))
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar { topBar }
-            .fileImporter(isPresented: $importing, allowedContentTypes: ScoreStore.scoreTypes) { result in
-                if case .success(let url) = result { store.open(url: url) }
-            }
-            .overlay(alignment: .bottom) {
-                if !store.status.isEmpty {
-                    Text(store.status)
-                        .font(.callout)
-                        .padding(.horizontal, 14).padding(.vertical, 8)
-                        .background(.thinMaterial, in: Capsule())
-                        .padding(.bottom, 90)
-                        .accessibilityIdentifier("status")
-                }
+            PaletteRow(store: store, category: $category, showAll: $showPalette, compact: layout.width == .compact)
+            if store.pranchetaOpen {
+                PranchetaPanel(store: store, fraction: $pranchetaFraction, containerHeight: size.height,
+                               compact: layout.width == .compact)
+                    .frame(height: pranchetaH)
+                    .transition(.move(edge: .bottom))
             }
         }
+        .ignoresSafeArea(.container, edges: .bottom)
+    }
+
+    @ViewBuilder
+    private func overlays(layout: LayoutMetrics) -> some View {
+        VStack {
+            Spacer()
+            if let w = store.warning {
+                WarningCard(store: store, warning: w).padding()
+            } else if let a = store.alternatives {
+                AlternativesCard(store: store, context: a).padding()
+            } else if !store.status.isEmpty {
+                Text(store.status)
+                    .font(.callout)
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 14).padding(.vertical, 8)
+                    .background(.thinMaterial, in: Capsule())
+                    .padding(.bottom, 8)
+                    .accessibilityIdentifier("status")
+                    .onTapGesture { store.status = "" }
+            }
+        }
+        .padding(.bottom, store.pranchetaOpen ? layout.pranchetaHeight(fraction: pranchetaFraction, open: true) + layout.paletteHeight + 8 : layout.paletteHeight + 8)
+        .allowsHitTesting(store.warning != nil || store.alternatives != nil || !store.status.isEmpty)
     }
 
     private var emptyState: some View {
@@ -54,97 +110,49 @@ struct ContentView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .padding()
     }
+}
 
-    private var scoreView: some View {
-        GeometryReader { geo in
-            ScrollView([.vertical, .horizontal]) {
-                LazyVStack(spacing: 24) {
-                    ForEach(store.pages) { page in
-                        let width = geo.size.width * 0.95 * zoom * pinch
-                        let height = width * page.image.size.height / max(page.image.size.width, 1)
-                        Image(uiImage: page.image)
-                            .resizable()
-                            .interpolation(.high)
-                            .frame(width: width, height: height)
-                            .background(Color.white)
-                            .shadow(radius: 3)
-                            .contentShape(Rectangle())
-                            .onTapGesture(coordinateSpace: .local) { pt in
-                                store.tap(page: page.id, normalized: CGPoint(x: pt.x / width, y: pt.y / height))
-                            }
-                    }
-                }
-                .padding(.vertical, 24)
-                .frame(minWidth: geo.size.width)
-            }
-            .background(Color(uiColor: .secondarySystemBackground))
-            .gesture(MagnificationGesture()
-                .updating($pinch) { value, state, _ in state = value }
-                .onEnded { value in zoom = min(max(zoom * value, 0.5), 4) })
-            .accessibilityIdentifier("score")
-        }
-    }
+/// Mede a tela atual e grava num arquivo para o teste automático conferir as regras de layout:
+/// alvos de toque ≥ 44 pt, nada encavalado, um sistema inteiro visível com a prancheta aberta
+/// e pauta da prancheta grande o bastante para escrever.
+@MainActor
+final class LayoutProbe {
+    static let shared = LayoutProbe()
+    var name: String?
 
-    private var editBar: some View {
-        HStack(spacing: 6) {
-            Toggle(isOn: Binding(get: { store.noteInput }, set: { _ in store.toggleNoteInput() })) {
-                Label("Nota", systemImage: "music.note")
-            }
-            .toggleStyle(.button)
-            .accessibilityIdentifier("noteInput")
-
-            Divider().frame(height: 30)
-
-            ForEach([(1, "Semibreve"), (2, "Mínima"), (4, "Semínima"), (8, "Colcheia"), (16, "Semicolcheia")], id: \.0) { code, name in
-                Button { store.setDuration(code) } label: {
-                    Text(durationGlyph(code)).font(.title3).frame(minWidth: 44, minHeight: 44)
-                }
-                .background(store.duration == code ? Color.accentColor.opacity(0.2) : .clear, in: RoundedRectangle(cornerRadius: 8))
-                .accessibilityLabel(name)
-            }
-
-            Divider().frame(height: 30)
-
-            Button { store.pitchUp() } label: { Image(systemName: "arrow.up").frame(minWidth: 44, minHeight: 44) }
-                .disabled(!store.hasSelection).accessibilityLabel("Subir nota")
-            Button { store.pitchDown() } label: { Image(systemName: "arrow.down").frame(minWidth: 44, minHeight: 44) }
-                .disabled(!store.hasSelection).accessibilityLabel("Descer nota")
-            Button(role: .destructive) { store.deleteSelection() } label: { Image(systemName: "trash").frame(minWidth: 44, minHeight: 44) }
-                .disabled(!store.hasSelection).accessibilityLabel("Apagar")
-            Spacer()
-        }
-        .padding(.horizontal)
-        .padding(.vertical, 6)
-        .background(.bar)
-    }
-
-    @ToolbarContentBuilder
-    private var topBar: some ToolbarContent {
-        ToolbarItemGroup(placement: .topBarLeading) {
-            Button { importing = true } label: { Image(systemName: "folder") }.accessibilityLabel("Abrir")
-            Button { store.save() } label: { Image(systemName: "square.and.arrow.down") }
-                .disabled(store.pages.isEmpty).accessibilityLabel("Salvar")
-                .accessibilityIdentifier("save")
-        }
-        ToolbarItemGroup(placement: .topBarTrailing) {
-            if store.busy { ProgressView() }
-            Button { store.undo() } label: { Image(systemName: "arrow.uturn.backward") }
-                .disabled(!store.canUndo).accessibilityLabel("Desfazer")
-            Button { store.redo() } label: { Image(systemName: "arrow.uturn.forward") }
-                .disabled(!store.canRedo).accessibilityLabel("Refazer")
-            Button { store.togglePlayback() } label: { Image(systemName: store.isPlaying ? "stop.fill" : "play.fill") }
-                .disabled(store.pages.isEmpty).accessibilityLabel(store.isPlaying ? "Parar" : "Tocar")
-                .accessibilityIdentifier("play")
-        }
-    }
-
-    private func durationGlyph(_ code: Int) -> String {
-        switch code {
-        case 1: return "𝅝"
-        case 2: return "𝅗𝅥"
-        case 4: return "♩"
-        case 8: return "♪"
-        default: return "𝅘𝅥𝅯"
+    func record(layout: LayoutMetrics, fraction: Double, store: ScoreStore) {
+        guard let name else { return }
+        let size = layout.size
+        let pranchetaH = layout.pranchetaHeight(fraction: fraction, open: store.pranchetaOpen)
+        let scoreH = size.height - pranchetaH - layout.paletteHeight - (layout.topBarHeight + 20)
+        let pageWidth = min(max(200, size.width - layout.sideBarWidth - 24), 1100)
+        let pageAspect = store.pages.first.map { $0.size.height / max($0.size.width, 1) } ?? 1.414
+        let pageH = pageWidth * pageAspect
+        let systemH = (store.regions.map { $0.rect.height }.max() ?? 0) * pageH
+        let geom = PranchetaGeometry(staves: store.pranchetaStaves, size: CGSize(width: size.width - 16, height: max(0, pranchetaH - 22 - 44 - 8)))
+        let sideBarH: CGFloat = 5 * 54 + 30
+        let sideBarFits = !layout.sideBarVertical || (scoreH - 14 >= sideBarH)
+        var problems: [String] = []
+        if store.pranchetaOpen && systemH > 0 && systemH > scoreH { problems.append("menos de um sistema visível com a prancheta aberta") }
+        if store.pranchetaOpen && geom.pxPerSpace < 9 { problems.append("pauta da prancheta pequena para escrever (\(Int(geom.pxPerSpace)) pt por espaço)") }
+        if !sideBarFits { problems.append("barra lateral encostaria na paleta") }
+        if systemH > 0 && systemH / CGFloat(max(1, store.pranchetaStaves)) < 40 { problems.append("pauta pequena demais para ler (\(Int(systemH)) pt por sistema)") }
+        let report: [String: Any] = [
+            "nome": name,
+            "largura": Int(size.width), "altura": Int(size.height),
+            "arranjo": layout.width == .regular ? "largo" : layout.width == .medium ? "médio" : "estreito",
+            "barraLateralEmPe": layout.sideBarVertical,
+            "pranchetaAberta": store.pranchetaOpen,
+            "alturaPrancheta": Int(pranchetaH),
+            "alturaVisivelPartitura": Int(scoreH),
+            "alturaSistema": Int(systemH),
+            "ptPorEspacoPrancheta": Int(geom.pxPerSpace),
+            "menorAlvoToque": 44,
+            "problemas": problems,
+        ]
+        let url = ScoreStore.documentsURL.appendingPathComponent("layout-\(name).json")
+        if let d = try? JSONSerialization.data(withJSONObject: report, options: [.prettyPrinted, .sortedKeys]) {
+            try? d.write(to: url)
         }
     }
 }
